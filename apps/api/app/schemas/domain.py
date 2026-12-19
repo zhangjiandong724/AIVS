@@ -1,0 +1,442 @@
+from __future__ import annotations
+
+import json
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+BlueprintType = Literal["product_ad", "talking_head", "short_drama", "viral_ab"]
+TargetPlatform = Literal["douyin", "xiaohongshu", "wechat_channels", "bilibili", "youtube"]
+AspectRatio = Literal["9:16", "16:9", "1:1"]
+ProjectStageLiteral = Literal[
+    "INTAKE",
+    "BIBLE_LOCKED",
+    "SCRIPT_APPROVED",
+    "AUDIO_LOCKED",
+    "ANIMATIC_REVIEW",
+    "SHOT_PRODUCTION",
+    "POST_COMPOSE",
+    "QC_GATE",
+    "CLIENT_DELIVERY",
+    "ARCHIVED",
+]
+BibleAssetType = Literal["character", "product", "scene", "voice", "style_lut", "brand_kit"]
+AdapterType = Literal["llm", "vision", "image", "video", "tts", "sfx", "bgm", "manual"]
+OrderStatus = Literal["pending", "deposit_paid", "in_production", "reviewing", "settled", "cancelled"]
+LicenseStatus = Literal["owned", "client_authorized", "commercial_purchased", "cc0", "unverified"]
+
+
+def _strip_required(v: str) -> str:
+    cleaned = v.strip()
+    if not cleaned:
+        raise ValueError("字段内容不能为空白")
+    return cleaned
+
+
+def _parse_json_dict(raw: str | None) -> dict[str, Any]:
+    if not raw:
+        return {}
+    data = json.loads(raw)
+    return data if isinstance(data, dict) else {}
+
+
+def _parse_json_list(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    data = json.loads(raw)
+    return [str(item) for item in data] if isinstance(data, list) else []
+
+
+# ---------------------------------------------------------------------------
+# 通用错误与健康检查契约
+# ---------------------------------------------------------------------------
+class ErrorBody(BaseModel):
+    code: str
+    message: str
+    detail: dict[str, Any] = Field(default_factory=dict)
+
+
+class ErrorResponse(BaseModel):
+    error: ErrorBody
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok", "degraded"]
+    app_name: str
+    app_version: str
+    database: dict[str, Any]
+    storage_dir: str
+    toolchain: dict[str, Any]
+
+
+# ---------------------------------------------------------------------------
+# Series（系列/剧集/品牌月度栏目）
+# ---------------------------------------------------------------------------
+class SeriesCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    blueprint_type: BlueprintType = "product_ad"
+    world_bible: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("title")
+    @classmethod
+    def _clean_title(cls, v: str) -> str:
+        return _strip_required(v)
+
+
+class SeriesUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    world_bible: dict[str, Any] | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _clean_title(cls, v: str | None) -> str | None:
+        return _strip_required(v) if v is not None else None
+
+
+class SeriesRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    title: str
+    blueprint_type: BlueprintType
+    world_bible: dict[str, Any]
+    created_at: str
+    updated_at: str
+
+    @classmethod
+    def from_orm_obj(cls, obj: Any) -> SeriesRead:
+        return cls(
+            id=obj.id,
+            title=obj.title,
+            blueprint_type=obj.blueprint_type,
+            world_bible=_parse_json_dict(obj.world_bible_json),
+            created_at=obj.created_at,
+            updated_at=obj.updated_at,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Project（核心制片项目）
+# ---------------------------------------------------------------------------
+class ProjectCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    blueprint_type: BlueprintType = "product_ad"
+    intake_source: str = Field(..., min_length=1, max_length=60)
+    target_platform: TargetPlatform = "douyin"
+    aspect_ratio: AspectRatio = "9:16"
+    target_duration_ms: int = Field(default=60000, ge=5000, le=600000)
+    goal: str = Field(..., min_length=1, max_length=80)
+    brief_text: str = Field(..., min_length=1, max_length=20000)
+    series_id: str | None = None
+    episode_no: int | None = Field(default=None, ge=1)
+    budget_cap_cny: float = Field(default=150.0, ge=0.0, le=1000000.0)
+    max_free_revisions: int = Field(default=2, ge=0, le=20)
+
+    @field_validator("title", "intake_source", "goal", "brief_text")
+    @classmethod
+    def _clean_req(cls, v: str) -> str:
+        return _strip_required(v)
+
+
+class ProjectUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    target_platform: TargetPlatform | None = None
+    aspect_ratio: AspectRatio | None = None
+    target_duration_ms: int | None = Field(default=None, ge=5000, le=600000)
+    goal: str | None = Field(default=None, min_length=1, max_length=80)
+    brief_text: str | None = Field(default=None, min_length=1, max_length=20000)
+    budget_cap_cny: float | None = Field(default=None, ge=0.0, le=1000000.0)
+    max_free_revisions: int | None = Field(default=None, ge=0, le=20)
+
+    @field_validator("title", "goal", "brief_text")
+    @classmethod
+    def _clean_opt(cls, v: str | None) -> str | None:
+        return _strip_required(v) if v is not None else None
+
+
+class ProjectRead(BaseModel):
+    id: str
+    series_id: str | None
+    episode_no: int | None
+    title: str
+    blueprint_type: BlueprintType
+    intake_source: str
+    target_platform: str
+    aspect_ratio: str
+    target_duration_ms: int
+    goal: str
+    brief_text: str
+    stage: ProjectStageLiteral
+    animatic_locked: bool
+    budget_cap_cny: float
+    max_free_revisions: int
+    revision_count: int
+    over_free_revisions: bool
+    active_plan_version_id: str | None
+    created_at: str
+    updated_at: str
+
+    @classmethod
+    def from_orm_obj(cls, obj: Any) -> ProjectRead:
+        return cls(
+            id=obj.id,
+            series_id=obj.series_id,
+            episode_no=obj.episode_no,
+            title=obj.title,
+            blueprint_type=obj.blueprint_type,
+            intake_source=obj.intake_source,
+            target_platform=obj.target_platform,
+            aspect_ratio=obj.aspect_ratio,
+            target_duration_ms=obj.target_duration_ms,
+            goal=obj.goal,
+            brief_text=obj.brief_text,
+            stage=obj.stage,
+            animatic_locked=bool(obj.animatic_locked),
+            budget_cap_cny=obj.budget_cap_cny,
+            max_free_revisions=obj.max_free_revisions,
+            revision_count=obj.revision_count,
+            over_free_revisions=obj.revision_count > obj.max_free_revisions,
+            active_plan_version_id=obj.active_plan_version_id,
+            created_at=obj.created_at,
+            updated_at=obj.updated_at,
+        )
+
+
+class ProjectTransitionRequest(BaseModel):
+    target_stage: ProjectStageLiteral
+    allow_watermarked_delivery: bool = False
+
+
+class ProjectTransitionResponse(BaseModel):
+    project: ProjectRead
+    previous_stage: ProjectStageLiteral
+    current_stage: ProjectStageLiteral
+    revision_incremented: bool
+
+
+class AnimaticLockRequest(BaseModel):
+    locked: bool = True
+
+
+# ---------------------------------------------------------------------------
+# BibleAsset（视觉与声音圣经：深度适配商业产品广告与企业宣传片）
+# ---------------------------------------------------------------------------
+class BibleAssetCreate(BaseModel):
+    asset_type: BibleAssetType
+    name: str = Field(..., min_length=1, max_length=120)
+    canonical_prompt: str = Field(..., min_length=1, max_length=8000)
+    anchor_media_ids: list[str] = Field(default_factory=list)
+    voice_profile: dict[str, Any] = Field(default_factory=dict)
+    ocr_required_texts: list[str] = Field(
+        default_factory=list,
+        description="商业产品包装/品牌名必须 0 乱码保留的精准文字列表",
+    )
+    locked: bool = False
+
+    @field_validator("name", "canonical_prompt")
+    @classmethod
+    def _clean_req(cls, v: str) -> str:
+        return _strip_required(v)
+
+    @field_validator("ocr_required_texts")
+    @classmethod
+    def _clean_ocr(cls, v: list[str]) -> list[str]:
+        return [item.strip() for item in v if item and item.strip()]
+
+
+class BibleAssetUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    canonical_prompt: str | None = Field(default=None, min_length=1, max_length=8000)
+    anchor_media_ids: list[str] | None = None
+    voice_profile: dict[str, Any] | None = None
+    ocr_required_texts: list[str] | None = None
+    locked: bool | None = None
+
+    @field_validator("name", "canonical_prompt")
+    @classmethod
+    def _clean_opt(cls, v: str | None) -> str | None:
+        return _strip_required(v) if v is not None else None
+
+    @field_validator("ocr_required_texts")
+    @classmethod
+    def _clean_ocr_opt(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return None
+        return [item.strip() for item in v if item and item.strip()]
+
+
+class BibleAssetRead(BaseModel):
+    id: str
+    series_id: str | None
+    project_id: str | None
+    asset_type: BibleAssetType
+    name: str
+    canonical_prompt: str
+    anchor_media_ids: list[str]
+    voice_profile: dict[str, Any]
+    ocr_required_texts: list[str]
+    locked: bool
+    created_at: str
+    updated_at: str
+
+    @classmethod
+    def from_orm_obj(cls, obj: Any) -> BibleAssetRead:
+        return cls(
+            id=obj.id,
+            series_id=obj.series_id,
+            project_id=obj.project_id,
+            asset_type=obj.asset_type,
+            name=obj.name,
+            canonical_prompt=obj.canonical_prompt,
+            anchor_media_ids=_parse_json_list(obj.anchor_media_ids_json),
+            voice_profile=_parse_json_dict(obj.voice_profile_json),
+            ocr_required_texts=_parse_json_list(obj.ocr_required_texts_json),
+            locked=bool(obj.locked),
+            created_at=obj.created_at,
+            updated_at=obj.updated_at,
+        )
+
+
+# ---------------------------------------------------------------------------
+# CostLedger & Budget（自动算力账本与预算熔断）
+# ---------------------------------------------------------------------------
+class CostLedgerCreate(BaseModel):
+    stage: str = Field(..., min_length=1, max_length=40)
+    adapter_type: AdapterType
+    provider: str = Field(..., min_length=1, max_length=80)
+    model_name: str = Field(..., min_length=1, max_length=120)
+    usage_units: float = Field(default=1.0, ge=0.0)
+    unit_name: str = Field(default="call", min_length=1, max_length=40)
+    amount_cny: float = Field(..., ge=0.0, le=1000000.0)
+    is_retry: bool = False
+    job_id: str | None = None
+    enforce_budget_cap: bool = True
+
+    @field_validator("stage", "provider", "model_name", "unit_name")
+    @classmethod
+    def _clean_req(cls, v: str) -> str:
+        return _strip_required(v)
+
+
+class CostLedgerRead(BaseModel):
+    id: str
+    project_id: str
+    job_id: str | None
+    stage: str
+    adapter_type: AdapterType
+    provider: str
+    model_name: str
+    usage_units: float
+    unit_name: str
+    amount_cny: float
+    is_retry: bool
+    created_at: str
+
+    @classmethod
+    def from_orm_obj(cls, obj: Any) -> CostLedgerRead:
+        return cls(
+            id=obj.id,
+            project_id=obj.project_id,
+            job_id=obj.job_id,
+            stage=obj.stage,
+            adapter_type=obj.adapter_type,
+            provider=obj.provider,
+            model_name=obj.model_name,
+            usage_units=obj.usage_units,
+            unit_name=obj.unit_name,
+            amount_cny=obj.amount_cny,
+            is_retry=bool(obj.is_retry),
+            created_at=obj.created_at,
+        )
+
+
+class BudgetSnapshotRead(BaseModel):
+    project_id: str
+    budget_cap_cny: float
+    spent_cny: float
+    retry_cost_cny: float
+    wasted_take_cny: float
+    remaining_cny: float
+    usage_pct: float
+    warning_80pct: bool
+    circuit_broken_100pct: bool
+    ledger_count: int
+
+
+# ---------------------------------------------------------------------------
+# Compliance Gate（物理级版权水印门禁）
+# ---------------------------------------------------------------------------
+class BlockedMediaItemRead(BaseModel):
+    media_id: str
+    original_name: str
+    license_status: LicenseStatus
+    license_expires_at: str | None
+    reason: str
+
+
+class ComplianceGateRead(BaseModel):
+    project_id: str
+    watermark_enforced: bool
+    master_export_allowed: bool
+    total_referenced_media: int
+    blocked_items: list[BlockedMediaItemRead]
+
+
+# ---------------------------------------------------------------------------
+# ClientOrder（高客单价商业订单与实时毛利）
+# ---------------------------------------------------------------------------
+class ClientOrderCreate(BaseModel):
+    project_id: str
+    client_name: str = Field(..., min_length=1, max_length=120)
+    quote_cny: float = Field(..., ge=0.0, le=10000000.0)
+    deposit_cny: float = Field(default=0.0, ge=0.0, le=10000000.0)
+    sync_project_budget_cap: bool = Field(
+        default=True,
+        description="开启后自动将关联项目的算力红线锁定为合同报价的 25%",
+    )
+
+    @field_validator("client_name")
+    @classmethod
+    def _clean_client(cls, v: str) -> str:
+        return _strip_required(v)
+
+    @model_validator(mode="after")
+    def _check_deposit_not_exceed_quote(self) -> ClientOrderCreate:
+        if self.deposit_cny > self.quote_cny:
+            raise ValueError("定金金额不能大于合同总报价")
+        return self
+
+
+class ClientOrderUpdate(BaseModel):
+    client_name: str | None = Field(default=None, min_length=1, max_length=120)
+    quote_cny: float | None = Field(default=None, ge=0.0, le=10000000.0)
+    deposit_cny: float | None = Field(default=None, ge=0.0, le=10000000.0)
+    status: OrderStatus | None = None
+
+    @field_validator("client_name")
+    @classmethod
+    def _clean_client_opt(cls, v: str | None) -> str | None:
+        return _strip_required(v) if v is not None else None
+
+
+class OrderFinancialsRead(BaseModel):
+    quote_cny: float
+    deposit_cny: float
+    spent_cny: float
+    wasted_take_cny: float
+    gross_profit_cny: float
+    gross_margin_pct: float
+    compute_cost_ratio_pct: float
+
+
+class ClientOrderRead(BaseModel):
+    id: str
+    project_id: str
+    client_name: str
+    quote_cny: float
+    deposit_cny: float
+    status: OrderStatus
+    review_token: str | None
+    financials: OrderFinancialsRead
+    created_at: str
+    updated_at: str

@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
+
+from app.core.config import Settings, get_settings
+from app.core.database import DatabaseManager
+from app.core.errors import DomainError
+from app.routers import bible, health, orders, projects, series
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    cfg = settings or get_settings()
+    db_manager = DatabaseManager(cfg)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        yield
+        app.state.db_manager.dispose()
+
+    app = FastAPI(
+        title=cfg.app_name,
+        version=cfg.app_version,
+        description="AIVS 2.0 工业级 AI 视频创意与制片引擎核心后端（Asset-First / Audio-Locked / Animatic-First）",
+        lifespan=lifespan,
+    )
+    app.state.settings = cfg
+    app.state.db_manager = db_manager
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cfg.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.exception_handler(DomainError)
+    async def handle_domain_error(_request: Request, exc: DomainError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "error": {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "detail": exc.detail,
+                }
+            },
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": {
+                    "code": "VALIDATION_ERROR",
+                    "message": "请求参数不符合契约规范，请检查字段类型与取值范围。",
+                    "detail": {"errors": jsonable_encoder(exc.errors())},
+                }
+            },
+        )
+
+    @app.exception_handler(IntegrityError)
+    async def handle_integrity_error(_request: Request, exc: IntegrityError) -> JSONResponse:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "error": {
+                    "code": "DB_INTEGRITY_VIOLATION",
+                    "message": "数据违反数据库完整性或约束条件（外键/唯一键/范围检查）。",
+                    "detail": {"raw": str(exc.orig)},
+                }
+            },
+        )
+
+    app.include_router(health.router)
+    app.include_router(series.router)
+    app.include_router(projects.router)
+    app.include_router(bible.router)
+    app.include_router(orders.router)
+
+    return app
+
+
+app = create_app()

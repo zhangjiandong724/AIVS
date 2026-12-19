@@ -1,0 +1,66 @@
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+WORKSPACE_ROOT = Path(__file__).resolve().parents[4]
+
+
+class Settings(BaseSettings):
+    """AIVS 2.0 后端运行时配置（支持环境变量覆盖）。"""
+
+    model_config = SettingsConfigDict(
+        env_prefix="AIVS_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_name: str = "AIVS 2.0 Studio Engine"
+    app_version: str = "2.0.0-alpha.1"
+    env: str = "development"
+    host: str = "127.0.0.1"
+    port: int = 8000
+
+    storage_dir: Path = Field(default_factory=lambda: WORKSPACE_ROOT / "storage")
+    database_url: str | None = None
+
+    # 商业红线默认参数（严格遵循 AIVS 2.0 定稿方案）
+    default_budget_cap_cny: float = 150.0
+    default_order_budget_ratio: float = 0.25  # 算力硬红线默认 = 商业报价的 25%
+    budget_warning_ratio: float = 0.80        # 达预算 80% 触发黄牌预警
+    default_max_free_revisions: int = 2       # 商业合同默认含 2 轮免费改稿
+
+    cors_origins: list[str] = Field(
+        default_factory=lambda: [
+            "http://127.0.0.1:3000",
+            "http://localhost:3000",
+            "http://127.0.0.1:5173",
+            "http://localhost:5173",
+        ]
+    )
+
+    @property
+    def resolved_storage_dir(self) -> Path:
+        return self.storage_dir.resolve()
+
+    @property
+    def resolved_database_url(self) -> str:
+        if self.database_url:
+            return self.database_url
+        db_path = self.resolved_storage_dir / "aivs.db"
+        return f"sqlite:///{db_path.as_posix()}"
+
+    def ensure_storage_layout(self) -> None:
+        """确保存储目录结构完整（CAS / mounts / renders / comfyui-templates）。"""
+        base = self.resolved_storage_dir
+        for sub in ("", "cas", "mounts", "renders", "comfyui-templates"):
+            (base / sub).mkdir(parents=True, exist_ok=True)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()
