@@ -1,0 +1,33 @@
+# Environment & Secrets
+.env
+.env.local
+*.key
+*.pem
+
+# Python / FastAPI
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# Node / Next.js / Remotion
+node_modules/
+.next/
+out/
+dist/
+*.tsbuildinfo
+
+# Runtime Media & Local DB
+storage/
+!storage/.gitkeep
+*.db-wal
+*.db-shm
+*.tmp
+
+# OS & Logs
+.DS_Store
+Thumbs.db
+*.log
