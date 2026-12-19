@@ -21,7 +21,7 @@ dist/
 *.tsbuildinfo
 
 # Runtime Media & Local DB
-storage/
+storage/*
 !storage/.gitkeep
 *.db-wal
 *.db-shm
