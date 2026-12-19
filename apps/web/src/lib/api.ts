@@ -1,0 +1,239 @@
+import type {
+  AdapterType,
+  AspectRatio,
+  BibleAssetItem,
+  BibleAssetType,
+  BlueprintType,
+  BudgetSnapshot,
+  ClientOrderItem,
+  ComplianceGate,
+  CostLedgerItem,
+  HealthResponse,
+  JobItem,
+  JobQueueStatus,
+  LicenseStatus,
+  MediaFileItem,
+  MediaKind,
+  OrderStatus,
+  ProjectItem,
+  ProjectStage,
+  SeriesItem,
+  TargetPlatform,
+} from "./types";
+
+export const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://127.0.0.1:8000";
+
+export class ApiClientError extends Error {
+  code: string;
+  status: number;
+  detail: Record<string, unknown>;
+
+  constructor(status: number, code: string, message: string, detail: Record<string, unknown> = {}) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.detail = detail;
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: {
+      ...(init?.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+      ...(init?.headers || {}),
+    },
+  });
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+
+  let data: unknown = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+
+  if (!res.ok) {
+    const errObj =
+      data && typeof data === "object" && "error" in data
+        ? (data as { error: { code?: string; message?: string; detail?: Record<string, unknown> } }).error
+        : null;
+    throw new ApiClientError(
+      res.status,
+      errObj?.code || `HTTP_${res.status}`,
+      errObj?.message || `请求失败（HTTP ${res.status}）`,
+      errObj?.detail || {}
+    );
+  }
+
+  return data as T;
+}
+
+export function mediaAbsoluteUrl(relativePath: string | null): string | null {
+  if (!relativePath) return null;
+  if (relativePath.startsWith("http")) return relativePath;
+  return `${API_BASE}${relativePath}`;
+}
+
+export const api = {
+  getHealth: () => request<HealthResponse>("/api/v1/health"),
+
+  // Series
+  listSeries: () => request<SeriesItem[]>("/api/v1/series"),
+  createSeries: (body: { title: string; blueprint_type: BlueprintType; world_bible?: Record<string, unknown> }) =>
+    request<SeriesItem>("/api/v1/series", { method: "POST", body: JSON.stringify(body) }),
+
+  // Projects
+  listProjects: (params?: { blueprint_type?: string; stage?: string; include_archived?: boolean; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.blueprint_type) qs.set("blueprint_type", params.blueprint_type);
+    if (params?.stage) qs.set("stage", params.stage);
+    if (params?.include_archived) qs.set("include_archived", "true");
+    if (params?.q?.trim()) qs.set("q", params.q.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<ProjectItem[]>(`/api/v1/projects${suffix}`);
+  },
+  getProject: (id: string) => request<ProjectItem>(`/api/v1/projects/${id}`),
+  createProject: (body: {
+    title: string;
+    blueprint_type: BlueprintType;
+    intake_source: string;
+    target_platform: TargetPlatform;
+    aspect_ratio: AspectRatio;
+    target_duration_ms: number;
+    goal: string;
+    brief_text: string;
+    series_id?: string | null;
+    budget_cap_cny: number;
+    max_free_revisions: number;
+  }) => request<ProjectItem>("/api/v1/projects", { method: "POST", body: JSON.stringify(body) }),
+  updateProject: (id: string, body: Partial<{ title: string; brief_text: string; budget_cap_cny: number; target_duration_ms: number }>) =>
+    request<ProjectItem>(`/api/v1/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteProject: (id: string) => request<void>(`/api/v1/projects/${id}`, { method: "DELETE" }),
+  transitionProject: (id: string, target_stage: ProjectStage, allow_watermarked_delivery = false) =>
+    request<{ project: ProjectItem; previous_stage: ProjectStage; current_stage: ProjectStage; revision_incremented: boolean }>(
+      `/api/v1/projects/${id}/transition`,
+      { method: "POST", body: JSON.stringify({ target_stage, allow_watermarked_delivery }) }
+    ),
+  lockAnimatic: (id: string, locked: boolean) =>
+    request<ProjectItem>(`/api/v1/projects/${id}/lock-animatic`, {
+      method: "POST",
+      body: JSON.stringify({ locked }),
+    }),
+  getBudget: (id: string) => request<BudgetSnapshot>(`/api/v1/projects/${id}/budget`),
+  getComplianceGate: (id: string) => request<ComplianceGate>(`/api/v1/projects/${id}/compliance-gate`),
+  listCosts: (id: string) => request<CostLedgerItem[]>(`/api/v1/projects/${id}/costs`),
+  addCost: (
+    id: string,
+    body: {
+      stage: string;
+      adapter_type: AdapterType;
+      provider: string;
+      model_name: string;
+      usage_units: number;
+      unit_name: string;
+      amount_cny: number;
+      is_retry?: boolean;
+      enforce_budget_cap?: boolean;
+    }
+  ) => request<CostLedgerItem>(`/api/v1/projects/${id}/costs`, { method: "POST", body: JSON.stringify(body) }),
+
+  // Bible Assets
+  listProjectBible: (projectId: string) => request<BibleAssetItem[]>(`/api/v1/projects/${projectId}/bible-assets`),
+  createProjectBible: (
+    projectId: string,
+    body: {
+      asset_type: BibleAssetType;
+      name: string;
+      canonical_prompt: string;
+      anchor_media_ids: string[];
+      ocr_required_texts: string[];
+      locked: boolean;
+    }
+  ) =>
+    request<BibleAssetItem>(`/api/v1/projects/${projectId}/bible-assets`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateBibleAsset: (
+    assetId: string,
+    body: Partial<{
+      name: string;
+      canonical_prompt: string;
+      anchor_media_ids: string[];
+      ocr_required_texts: string[];
+      locked: boolean;
+    }>
+  ) =>
+    request<BibleAssetItem>(`/api/v1/bible-assets/${assetId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteBibleAsset: (assetId: string) => request<void>(`/api/v1/bible-assets/${assetId}`, { method: "DELETE" }),
+
+  // Media
+  listMedia: (params?: { license_status?: string; media_kind?: MediaKind | ""; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.license_status) qs.set("license_status", params.license_status);
+    if (params?.media_kind) qs.set("media_kind", params.media_kind);
+    if (params?.q?.trim()) qs.set("q", params.q.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<MediaFileItem[]>(`/api/v1/media${suffix}`);
+  },
+  mountLocalFile: (body: {
+    path: string;
+    license_status: LicenseStatus;
+    license_holder?: string | null;
+    license_expires_at?: string | null;
+  }) => request<{ media: MediaFileItem; deduplicated: boolean }>("/api/v1/media/mount", { method: "POST", body: JSON.stringify(body) }),
+  uploadMediaFile: (file: File, licenseStatus: LicenseStatus, licenseHolder: string) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("license_status", licenseStatus);
+    if (licenseHolder.trim()) fd.append("license_holder", licenseHolder.trim());
+    return request<{ media: MediaFileItem; deduplicated: boolean }>("/api/v1/media/upload", {
+      method: "POST",
+      body: fd,
+    });
+  },
+  updateMediaLicense: (
+    mediaId: string,
+    body: { license_status: LicenseStatus; license_holder?: string | null; license_expires_at?: string | null }
+  ) =>
+    request<MediaFileItem>(`/api/v1/media/${mediaId}/license`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteMedia: (mediaId: string) =>
+    request<{ deleted_id: string; storage_mode: string; physical_file_deleted: boolean }>(`/api/v1/media/${mediaId}`, {
+      method: "DELETE",
+    }),
+
+  // Orders
+  listOrders: () => request<ClientOrderItem[]>("/api/v1/orders"),
+  createOrder: (body: {
+    project_id: string;
+    client_name: string;
+    quote_cny: number;
+    deposit_cny: number;
+    sync_project_budget_cap: boolean;
+  }) => request<ClientOrderItem>("/api/v1/orders", { method: "POST", body: JSON.stringify(body) }),
+  updateOrder: (id: string, body: Partial<{ status: OrderStatus; deposit_cny: number; quote_cny: number }>) =>
+    request<ClientOrderItem>(`/api/v1/orders/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+
+  // Jobs
+  getQueueStatus: () => request<JobQueueStatus>("/api/v1/jobs/queue-status"),
+  listJobs: () => request<JobItem[]>("/api/v1/jobs?limit=60"),
+  submitJob: (body: {
+    job_type: string;
+    project_id?: string | null;
+    requires_local_gpu?: boolean;
+    max_retries?: number;
+    payload?: Record<string, unknown>;
+  }) => request<JobItem>("/api/v1/jobs", { method: "POST", body: JSON.stringify(body) }),
+  cancelJob: (jobId: string) => request<JobItem>(`/api/v1/jobs/${jobId}/cancel`, { method: "POST" }),
+  retryJob: (jobId: string) => request<JobItem>(`/api/v1/jobs/${jobId}/retry`, { method: "POST" }),
+};

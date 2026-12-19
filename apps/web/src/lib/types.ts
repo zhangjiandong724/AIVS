@@ -1,0 +1,228 @@
+export type BlueprintType = "product_ad" | "talking_head" | "short_drama" | "viral_ab";
+export type TargetPlatform = "douyin" | "xiaohongshu" | "wechat_channels" | "bilibili" | "youtube";
+export type AspectRatio = "9:16" | "16:9" | "1:1";
+export type ProjectStage =
+  | "INTAKE"
+  | "BIBLE_LOCKED"
+  | "SCRIPT_APPROVED"
+  | "AUDIO_LOCKED"
+  | "ANIMATIC_REVIEW"
+  | "SHOT_PRODUCTION"
+  | "POST_COMPOSE"
+  | "QC_GATE"
+  | "CLIENT_DELIVERY"
+  | "ARCHIVED";
+
+export type BibleAssetType = "character" | "product" | "scene" | "voice" | "style_lut" | "brand_kit";
+export type AdapterType = "llm" | "vision" | "image" | "video" | "tts" | "sfx" | "bgm" | "manual";
+export type OrderStatus = "pending" | "deposit_paid" | "in_production" | "reviewing" | "settled" | "cancelled";
+export type LicenseStatus = "owned" | "client_authorized" | "commercial_purchased" | "cc0" | "unverified";
+export type StorageMode = "cas_copy" | "local_mount" | "generated";
+export type MediaKind = "video" | "image" | "audio" | "document";
+export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+
+export interface HealthResponse {
+  status: "ok" | "degraded";
+  app_name: string;
+  app_version: string;
+  storage_dir: string;
+  database: {
+    journal_mode: string;
+    foreign_keys: boolean;
+    busy_timeout_ms: number;
+    alembic_revision: string | null;
+    domain_table_count: number;
+    domain_tables: string[];
+  };
+  toolchain: {
+    python: string;
+    ffmpeg_available: boolean;
+    ffprobe_available: boolean;
+    ffmpeg_path: string | null;
+    ffprobe_path: string | null;
+    gpu: {
+      available: boolean;
+      name?: string;
+      vram_total_mib?: number;
+      vram_free_mib?: number;
+      driver_version?: string;
+      detail?: string;
+    };
+    job_queue: JobQueueStatus;
+  };
+}
+
+export interface SeriesItem {
+  id: string;
+  title: string;
+  blueprint_type: BlueprintType;
+  world_bible: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectItem {
+  id: string;
+  series_id: string | null;
+  episode_no: number | null;
+  title: string;
+  blueprint_type: BlueprintType;
+  intake_source: string;
+  target_platform: TargetPlatform;
+  aspect_ratio: AspectRatio;
+  target_duration_ms: number;
+  goal: string;
+  brief_text: string;
+  stage: ProjectStage;
+  animatic_locked: boolean;
+  budget_cap_cny: number;
+  max_free_revisions: number;
+  revision_count: number;
+  over_free_revisions: boolean;
+  active_plan_version_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BibleAssetItem {
+  id: string;
+  series_id: string | null;
+  project_id: string | null;
+  asset_type: BibleAssetType;
+  name: string;
+  canonical_prompt: string;
+  anchor_media_ids: string[];
+  voice_profile: Record<string, unknown>;
+  ocr_required_texts: string[];
+  locked: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BudgetSnapshot {
+  project_id: string;
+  budget_cap_cny: number;
+  spent_cny: number;
+  retry_cost_cny: number;
+  wasted_take_cny: number;
+  remaining_cny: number;
+  usage_pct: number;
+  warning_80pct: boolean;
+  circuit_broken_100pct: boolean;
+  ledger_count: number;
+}
+
+export interface CostLedgerItem {
+  id: string;
+  project_id: string;
+  job_id: string | null;
+  stage: string;
+  adapter_type: AdapterType;
+  provider: string;
+  model_name: string;
+  usage_units: number;
+  unit_name: string;
+  amount_cny: number;
+  is_retry: boolean;
+  created_at: string;
+}
+
+export interface ComplianceGate {
+  project_id: string;
+  watermark_enforced: boolean;
+  master_export_allowed: boolean;
+  total_referenced_media: number;
+  blocked_items: Array<{
+    media_id: string;
+    original_name: string;
+    license_status: LicenseStatus;
+    license_expires_at: string | null;
+    reason: string;
+  }>;
+}
+
+export interface MediaFileItem {
+  id: string;
+  sha256: string;
+  original_name: string;
+  storage_mode: StorageMode;
+  abs_path: string;
+  mime_type: string;
+  size_bytes: number;
+  duration_ms: number | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  license_status: LicenseStatus;
+  license_holder: string | null;
+  license_expires_at: string | null;
+  metadata: Record<string, unknown>;
+  has_thumbnail: boolean;
+  stream_url: string;
+  thumbnail_url: string | null;
+  download_url: string;
+  created_at: string;
+}
+
+export interface ClientOrderItem {
+  id: string;
+  project_id: string;
+  client_name: string;
+  quote_cny: number;
+  deposit_cny: number;
+  status: OrderStatus;
+  review_token: string | null;
+  financials: {
+    quote_cny: number;
+    deposit_cny: number;
+    spent_cny: number;
+    wasted_take_cny: number;
+    gross_profit_cny: number;
+    gross_margin_pct: number;
+    compute_cost_ratio_pct: number;
+  };
+  created_at: string;
+  updated_at: string;
+}
+
+export interface JobItem {
+  id: string;
+  project_id: string | null;
+  job_type: string;
+  requires_local_gpu: boolean;
+  status: JobStatus;
+  progress_pct: number;
+  payload: Record<string, unknown>;
+  result: Record<string, unknown> | null;
+  error_message: string | null;
+  retry_count: number;
+  events_url: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface JobQueueStatus {
+  running: boolean;
+  cpu_concurrency_limit: number;
+  gpu_concurrency_limit: number;
+  active_gpu_job_id: string | null;
+  gpu_peak_concurrency_observed: number;
+  active_task_count: number;
+  recovered_on_startup: number;
+  queued_gpu: number;
+  queued_cpu: number;
+  counts_by_status: Record<JobStatus, number>;
+  registered_job_types: string[];
+}
+
+export interface JobSseEvent {
+  seq: number;
+  event: string;
+  job_id: string;
+  project_id: string | null;
+  status: JobStatus;
+  progress_pct: number;
+  message: string;
+  payload: Record<string, unknown>;
+  timestamp: string;
+}
