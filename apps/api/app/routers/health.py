@@ -75,5 +75,6 @@ def health_check(
             "ffmpeg_path": ffmpeg_path,
             "ffprobe_path": ffprobe_path,
             "gpu": _probe_gpu(),
+            "job_queue": request.app.state.job_engine.get_queue_status(),
         },
     )

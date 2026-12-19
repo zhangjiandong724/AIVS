@@ -20,10 +20,17 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "AIVS 2.0 Studio Engine"
-    app_version: str = "2.0.0-alpha.2"
+    app_version: str = "2.0.0-alpha.3"
     env: str = "development"
     host: str = "127.0.0.1"
     port: int = 8000
+
+    # 持久化异步任务队列与 RTX 4080 显存单并发仲裁配置
+    job_cpu_concurrency: int = 4
+    job_gpu_concurrency: int = 1
+    job_default_max_retries: int = 2
+    job_retry_backoff_sec: float = 0.25
+    sse_keepalive_sec: float = 15.0
 
     storage_dir: Path = Field(default_factory=lambda: WORKSPACE_ROOT / "storage")
     database_url: str | None = None

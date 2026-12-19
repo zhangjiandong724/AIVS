@@ -552,3 +552,70 @@ class MediaDeleteResponse(BaseModel):
     deleted_id: str
     storage_mode: StorageModeLiteral
     physical_file_deleted: bool
+
+
+# ---------------------------------------------------------------------------
+# Async Jobs & SSE Queue（持久化异步任务与 4080 显存单并发调度）
+# ---------------------------------------------------------------------------
+JobStatusLiteral = Literal["queued", "running", "succeeded", "failed", "cancelled"]
+
+
+class JobCreate(BaseModel):
+    job_type: str = Field(..., min_length=1, max_length=60)
+    project_id: str | None = None
+    requires_local_gpu: bool = False
+    max_retries: int | None = Field(default=None, ge=0, le=5)
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("job_type")
+    @classmethod
+    def _clean_job_type(cls, v: str) -> str:
+        return _strip_required(v)
+
+
+class JobRead(BaseModel):
+    id: str
+    project_id: str | None
+    job_type: str
+    requires_local_gpu: bool
+    status: JobStatusLiteral
+    progress_pct: int
+    payload: dict[str, Any]
+    result: dict[str, Any] | None
+    error_message: str | None
+    retry_count: int
+    events_url: str
+    created_at: str
+    updated_at: str
+
+    @classmethod
+    def from_orm_obj(cls, obj: Any) -> JobRead:
+        return cls(
+            id=obj.id,
+            project_id=obj.project_id,
+            job_type=obj.job_type,
+            requires_local_gpu=bool(obj.requires_local_gpu),
+            status=obj.status,
+            progress_pct=obj.progress_pct,
+            payload=_parse_json_dict(obj.payload_json),
+            result=_parse_json_dict(obj.result_json) if obj.result_json else None,
+            error_message=obj.error_message,
+            retry_count=obj.retry_count,
+            events_url=f"/api/v1/jobs/{obj.id}/events",
+            created_at=obj.created_at,
+            updated_at=obj.updated_at,
+        )
+
+
+class JobQueueStatusRead(BaseModel):
+    running: bool
+    cpu_concurrency_limit: int
+    gpu_concurrency_limit: int
+    active_gpu_job_id: str | None
+    gpu_peak_concurrency_observed: int
+    active_task_count: int
+    recovered_on_startup: int
+    queued_gpu: int
+    queued_cpu: int
+    counts_by_status: dict[str, int]
+    registered_job_types: list[str]

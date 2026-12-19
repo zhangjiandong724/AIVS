@@ -12,17 +12,25 @@ from sqlalchemy.exc import IntegrityError
 from app.core.config import Settings, get_settings
 from app.core.database import DatabaseManager
 from app.core.errors import DomainError
-from app.routers import bible, health, media, orders, projects, series
+from app.core.job_engine import JobEngine
+from app.routers import bible, health, jobs, media, orders, projects, series
+from app.workers.builtin_handlers import register_builtin_handlers
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *, auto_recover_jobs: bool = True) -> FastAPI:
     cfg = settings or get_settings()
     db_manager = DatabaseManager(cfg)
+    job_engine = JobEngine(db_manager, cfg, auto_recover=auto_recover_jobs)
+    register_builtin_handlers(job_engine)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        yield
-        app.state.db_manager.dispose()
+        await app.state.job_engine.start()
+        try:
+            yield
+        finally:
+            await app.state.job_engine.stop()
+            app.state.db_manager.dispose()
 
     app = FastAPI(
         title=cfg.app_name,
@@ -32,6 +40,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = cfg
     app.state.db_manager = db_manager
+    app.state.job_engine = job_engine
 
     app.add_middleware(
         CORSMiddleware,
@@ -86,6 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(bible.router)
     app.include_router(orders.router)
     app.include_router(media.router)
+    app.include_router(jobs.router)
 
     return app
 
