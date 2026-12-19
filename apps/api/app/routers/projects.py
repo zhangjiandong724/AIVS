@@ -4,11 +4,11 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.budget import assert_within_budget_cap, get_budget_snapshot, round_cny
+from app.core.budget import BudgetReservationRegistry, assert_within_budget_cap, get_budget_snapshot, round_cny
 from app.core.compliance import evaluate_compliance_gate
 from app.core.errors import NotFoundError, StateTransitionError
 from app.core.state_machine import ProjectStage, transition_project_stage
-from app.deps import get_db
+from app.deps import get_db, get_reservation_registry_dep
 from app.models.domain import CostLedger, Project, Series, utc_now_iso
 from app.schemas.domain import (
     AnimaticLockRequest,
@@ -178,10 +178,14 @@ def lock_animatic(
     return ProjectRead.from_orm_obj(project)
 
 
-@router.get("/{project_id}/budget", response_model=BudgetSnapshotRead, summary="实时查看项目算力预算、废片损耗与熔断状态")
-def get_project_budget(project_id: str, db: Session = Depends(get_db)) -> BudgetSnapshotRead:
+@router.get("/{project_id}/budget", response_model=BudgetSnapshotRead, summary="实时查看项目算力预算、并发预占、废片损耗与熔断状态")
+def get_project_budget(
+    project_id: str,
+    db: Session = Depends(get_db),
+    reservations: BudgetReservationRegistry = Depends(get_reservation_registry_dep),
+) -> BudgetSnapshotRead:
     project = _get_project_or_404(db, project_id)
-    snap = get_budget_snapshot(db, project)
+    snap = get_budget_snapshot(db, project, reservation_registry=reservations)
     return BudgetSnapshotRead(**snap.__dict__)
 
 
@@ -203,11 +207,12 @@ def record_project_cost(
     project_id: str,
     payload: CostLedgerCreate,
     db: Session = Depends(get_db),
+    reservations: BudgetReservationRegistry = Depends(get_reservation_registry_dep),
 ) -> CostLedgerRead:
     project = _get_project_or_404(db, project_id)
     amount = round_cny(payload.amount_cny)
     if payload.enforce_budget_cap:
-        assert_within_budget_cap(db, project, amount)
+        assert_within_budget_cap(db, project, amount, reservation_registry=reservations)
 
     entry = CostLedger(
         project_id=project.id,

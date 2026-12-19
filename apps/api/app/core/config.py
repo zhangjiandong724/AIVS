@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "AIVS 2.0 Studio Engine"
-    app_version: str = "2.0.0-alpha.3"
+    app_version: str = "2.0.0-alpha.5"
     env: str = "development"
     host: str = "127.0.0.1"
     port: int = 8000
@@ -59,9 +59,19 @@ class Settings(BaseSettings):
         ]
     )
 
+    # 模型路由与 Provider 默认配置（支持运行时热切换，密钥绝不入 Git）
+    default_provider_mode: str = "mock_offline"
+    provider_http_timeout_sec: float = 90.0
+    llm_max_schema_retries: int = 2
+    comfyui_base_url: str = "http://127.0.0.1:8188"
+
     @property
     def resolved_storage_dir(self) -> Path:
         return self.storage_dir.resolve()
+
+    @property
+    def provider_config_path(self) -> Path:
+        return self.resolved_storage_dir / "provider_config.json"
 
     @property
     def cas_dir(self) -> Path:

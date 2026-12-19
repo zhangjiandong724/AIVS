@@ -9,11 +9,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
+from app.core.budget import BudgetReservationRegistry
 from app.core.config import Settings, get_settings
 from app.core.database import DatabaseManager
 from app.core.errors import DomainError
 from app.core.job_engine import JobEngine
-from app.routers import bible, health, jobs, media, orders, projects, series
+from app.providers.billing import BillableProviderGateway
+from app.providers.registry import ProviderRegistry
+from app.routers import bible, health, jobs, media, orders, projects, providers, series
 from app.workers.builtin_handlers import register_builtin_handlers
 
 
@@ -22,6 +25,9 @@ def create_app(settings: Settings | None = None, *, auto_recover_jobs: bool = Tr
     db_manager = DatabaseManager(cfg)
     job_engine = JobEngine(db_manager, cfg, auto_recover=auto_recover_jobs)
     register_builtin_handlers(job_engine)
+    reservation_registry = BudgetReservationRegistry()
+    provider_registry = ProviderRegistry(cfg)
+    provider_gateway = BillableProviderGateway(provider_registry, reservation_registry=reservation_registry)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -41,6 +47,9 @@ def create_app(settings: Settings | None = None, *, auto_recover_jobs: bool = Tr
     app.state.settings = cfg
     app.state.db_manager = db_manager
     app.state.job_engine = job_engine
+    app.state.reservation_registry = reservation_registry
+    app.state.provider_registry = provider_registry
+    app.state.provider_gateway = provider_gateway
 
     app.add_middleware(
         CORSMiddleware,
@@ -96,6 +105,7 @@ def create_app(settings: Settings | None = None, *, auto_recover_jobs: bool = Tr
     app.include_router(orders.router)
     app.include_router(media.router)
     app.include_router(jobs.router)
+    app.include_router(providers.router)
 
     return app
 

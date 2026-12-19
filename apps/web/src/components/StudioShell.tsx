@@ -14,6 +14,7 @@ import type {
   MediaFileItem,
   ProjectItem,
   ProjectStage,
+  ProvidersOverview,
 } from "@/lib/types";
 import { JobsMonitorView } from "./JobsMonitorView";
 import { MediaCenterView } from "./MediaCenterView";
@@ -43,6 +44,7 @@ export function StudioShell() {
   const [orders, setOrders] = useState<ClientOrderItem[]>([]);
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [queueStatus, setQueueStatus] = useState<JobQueueStatus | null>(null);
+  const [providersOverview, setProvidersOverview] = useState<ProvidersOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [connError, setConnError] = useState<string | null>(null);
   const [sseConnected, setSseConnected] = useState(false);
@@ -73,13 +75,14 @@ export function StudioShell() {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [h, pList, mList, oList, jList, qStat] = await Promise.all([
+      const [h, pList, mList, oList, jList, qStat, pOv] = await Promise.all([
         api.getHealth(),
         api.listProjects(),
         api.listMedia(),
         api.listOrders(),
         api.listJobs(),
         api.getQueueStatus(),
+        api.listProviders().catch(() => null),
       ]);
       setHealth(h);
       setProjects(pList);
@@ -87,6 +90,7 @@ export function StudioShell() {
       setOrders(oList);
       setJobs(jList);
       setQueueStatus(qStat);
+      if (pOv) setProvidersOverview(pOv);
       setConnError(null);
       setDetailRefreshNonce((n) => n + 1);
     } catch (err) {
@@ -444,7 +448,15 @@ export function StudioShell() {
                         onNotify={notify}
                       />
                     )}
-                    {businessSubTab === "models" && <ModelsSystemView health={health} />}
+                    {businessSubTab === "models" && (
+                      <ModelsSystemView
+                        health={health}
+                        projects={projects}
+                        providersOverview={providersOverview}
+                        onRefreshAll={refreshAll}
+                        onNotify={notify}
+                      />
+                    )}
                   </div>
                 )}
               </>
@@ -495,7 +507,9 @@ export function StudioShell() {
           <span>报价 {formatCny(totalQuote)}</span>
           <span>·</span>
           <span className="text-[var(--text-secondary)]">实耗 {formatCny(totalSpent)}</span>
-          <span className="hidden sm:inline">· 预占 ¥0.00</span>
+          <span className="hidden sm:inline">
+            · 预占 {formatCny(providersOverview?.total_reserved_cny ?? 0)}
+          </span>
         </button>
       </footer>
 

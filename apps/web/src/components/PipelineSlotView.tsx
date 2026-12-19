@@ -1,10 +1,34 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowRight, CheckCircle2, Cpu, FolderOpen, Layers, Lock, Plug, ShieldCheck, Unlock } from "lucide-react";
-import { api } from "@/lib/api";
-import { BIBLE_TYPE_LABELS, STAGE_LABELS } from "@/lib/labels";
-import type { BibleAssetItem, HealthResponse, ProjectItem } from "@/lib/types";
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  Cpu,
+  FolderOpen,
+  KeyRound,
+  Layers,
+  Lock,
+  Play,
+  Plug,
+  Save,
+  ShieldCheck,
+  Unlock,
+  Wifi,
+} from "lucide-react";
+import { ApiClientError, api } from "@/lib/api";
+import { BIBLE_TYPE_LABELS, STAGE_LABELS, formatCny } from "@/lib/labels";
+import type {
+  BibleAssetItem,
+  HealthResponse,
+  ProjectItem,
+  ProviderPingResponse,
+  ProviderSlot,
+  ProviderSlotInfo,
+  ProvidersOverview,
+} from "@/lib/types";
 import type { PipelineStepSpec } from "./StudioIcons3D";
 
 export function PipelineStepSlotView({
@@ -195,26 +219,151 @@ export function BibleHubView({
   );
 }
 
-const ADAPTER_SLOTS = [
-  { name: "LLMAdapter", role: "策划、编剧与可拍性编译", phase: "Phase 2 接入", targets: "Gemini / Claude / OpenAI 兼容" },
-  { name: "VisionUnderstandAdapter", role: "热门参考片原生视频拆解与 VLM 质检", phase: "Phase 2 接入", targets: "Gemini 原生视频流" },
-  { name: "ImageAdapter", role: "关键帧静图与产品重打光融合", phase: "Phase 2–3 接入", targets: "本地 4080 ComfyUI Flux / 云端图模" },
-  { name: "VideoAdapter", role: "多 Take 动态镜头抽卡与首尾帧接续", phase: "Phase 3 接入", targets: "可灵 / 即梦 / Veo / 小云雀" },
-  { name: "AudioTTSAdapter", role: "先配音与毫秒级字词强制对齐", phase: "Phase 2 接入", targets: "本地 CosyVoice2 / WhisperX / 云端 TTS" },
-  { name: "MusicSFXAdapter", role: "画面拟音 SFX 与三轨闪避 BGM", phase: "Phase 4 接入", targets: "MMAudio / ElevenLabs / Suno" },
-];
-
-export function ModelsSystemView({ health }: { health: HealthResponse | null }) {
+export function ModelsSystemView({
+  health,
+  projects,
+  providersOverview,
+  onRefreshAll,
+  onNotify,
+}: {
+  health: HealthResponse | null;
+  projects: ProjectItem[];
+  providersOverview: ProvidersOverview | null;
+  onRefreshAll: () => Promise<void>;
+  onNotify: (msg: string, tone?: "info" | "ok" | "error") => void;
+}) {
   const gpu = health?.toolchain.gpu;
+  const slots = providersOverview?.slots || [];
+
+  const [editingSlot, setEditingSlot] = useState<ProviderSlot | null>(null);
+  const [formProvider, setFormProvider] = useState("");
+  const [formModel, setFormModel] = useState("");
+  const [formBaseUrl, setFormBaseUrl] = useState("");
+  const [formApiKey, setFormApiKey] = useState("");
+  const [busySlot, setBusySlot] = useState<ProviderSlot | null>(null);
+  const [pingMap, setPingMap] = useState<Partial<Record<ProviderSlot, ProviderPingResponse>>>({});
+
+  const [probeProjectId, setProbeProjectId] = useState<string>(projects[0]?.id || "");
+  const [probeBusy, setProbeBusy] = useState<ProviderSlot | null>(null);
+  const [probeResult, setProbeResult] = useState<{
+    ok: boolean;
+    slot: ProviderSlot;
+    title: string;
+    detail: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!probeProjectId && projects.length > 0) {
+      setProbeProjectId(projects[0].id);
+    }
+  }, [projects, probeProjectId]);
+
+  const startEdit = (slotInfo: ProviderSlotInfo) => {
+    setEditingSlot(slotInfo.slot);
+    setFormProvider(slotInfo.provider);
+    setFormModel(slotInfo.model_name);
+    setFormBaseUrl(slotInfo.base_url);
+    setFormApiKey("");
+  };
+
+  const applyPreset = (slotInfo: ProviderSlotInfo, providerKey: string) => {
+    const preset = slotInfo.presets.find((p) => p.provider === providerKey);
+    setFormProvider(providerKey);
+    if (preset) {
+      setFormModel(preset.model_name);
+      setFormBaseUrl(preset.base_url);
+    }
+  };
+
+  const handleSaveSlot = async (slot: ProviderSlot) => {
+    setBusySlot(slot);
+    try {
+      await api.updateProviderSlot(slot, {
+        provider: formProvider,
+        model_name: formModel,
+        base_url: formBaseUrl,
+        ...(formApiKey.trim() ? { api_key: formApiKey.trim() } : {}),
+      });
+      await onRefreshAll();
+      setEditingSlot(null);
+      setFormApiKey("");
+      onNotify(`模型槽位 [${slot}] 已热切换为 ${formProvider} / ${formModel}（无需重启引擎）`, "ok");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "保存模型路由失败", "error");
+    } finally {
+      setBusySlot(null);
+    }
+  };
+
+  const handlePing = async (slot: ProviderSlot) => {
+    setBusySlot(slot);
+    try {
+      const res = await api.pingProviderSlot(slot);
+      setPingMap((prev) => ({ ...prev, [slot]: res }));
+      onNotify(`[${slot}] ${res.message}（${res.latency_ms}ms）`, res.ok ? "ok" : "error");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "连通性体检失败", "error");
+    } finally {
+      setBusySlot(null);
+    }
+  };
+
+  const handleSandboxProbe = async (slot: ProviderSlot) => {
+    const pid = probeProjectId || projects[0]?.id;
+    if (!pid) {
+      onNotify("请先创建至少一个制片项目再执行计费沙盒联调", "error");
+      return;
+    }
+    setProbeBusy(slot);
+    setProbeResult(null);
+    try {
+      const res = await api.runProviderSandboxProbe({ project_id: pid, slot });
+      await onRefreshAll();
+      const totalCny = res.ledger_entries.reduce((s, e) => s + e.amount_cny, 0);
+      setProbeResult({
+        ok: true,
+        slot,
+        title: `@billable_call 联调成功 · 自动落账 ${formatCny(totalCny)}（共 ${res.ledger_entries.length} 笔）`,
+        detail: `项目最新实耗 ${formatCny(res.budget.spent_cny)} / 红线 ${formatCny(res.budget.budget_cap_cny)} · 输出摘要：${JSON.stringify(res.output).slice(0, 220)}`,
+      });
+      onNotify(`槽位 [${slot}] 已完成真实计费落账（+${formatCny(totalCny)}）`, "ok");
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        setProbeResult({
+          ok: false,
+          slot,
+          title: `工业硬门禁已生效 [${err.code}]（HTTP ${err.status}）`,
+          detail: err.message,
+        });
+        onNotify(`硬门禁拦截 [${err.code}]：${err.message}`, "error");
+      } else {
+        onNotify(err instanceof Error ? err.message : "沙盒联调失败", "error");
+      }
+    } finally {
+      setProbeBusy(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
-      <div className="border-b border-[var(--border-subtle)] pb-5">
-        <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-          模型路由与本机 4080 环境体检
-        </h1>
-        <p className="mt-1 text-[14px] text-[var(--text-secondary)]">
-          不绑定单一供应商：六大可热插拔模型适配器接口位 + 本地主力工作站实时硬件状态。
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-subtle)] pb-5">
+        <div>
+          <h1 className="text-[24px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+            六大模型路由、自动算力账本与本机 4080 体检
+          </h1>
+          <p className="mt-1 text-[14px] text-[var(--text-secondary)]">
+            不绑定单一厂商：在线热切换云端/本地/离线驱动，所有调用统一经过 @billable_call 并发预占与 25% 预算硬熔断。
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2 text-[12.5px]">
+          <Activity className="h-3.5 w-3.5 text-[var(--accent)]" />
+          <span className="text-[var(--text-muted)]">全局并发在途预占：</span>
+          <span className="tabular font-semibold text-[var(--accent-bright)]">
+            {formatCny(providersOverview?.total_reserved_cny ?? 0)}
+          </span>
+          <span className="text-[var(--text-muted)]">（{providersOverview?.active_reservations ?? 0} 笔）</span>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -236,13 +385,13 @@ export function ModelsSystemView({ health }: { health: HealthResponse | null }) 
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
           <div className="flex items-center gap-2 text-[13px] text-[var(--text-muted)]">
             <ShieldCheck className="h-4 w-4 text-[var(--ok)]" />
-            持久化数据库内核
+            持久化数据库与密钥隔离
           </div>
           <div className="tabular mt-2 text-[18px] font-semibold text-[var(--text-primary)]">
             SQLite WAL · {health?.database.domain_table_count ?? 11} 张核心表
           </div>
           <div className="mt-1 text-[13px] text-[var(--text-secondary)]">
-            Alembic 基线：{health?.database.alembic_revision || "20261219_0001"}
+            密钥仅落本地 storage/{providersOverview?.config_file || "provider_config.json"}（Git 强忽略）
           </div>
         </div>
 
@@ -260,24 +409,246 @@ export function ModelsSystemView({ health }: { health: HealthResponse | null }) 
         </div>
       </div>
 
-      <section className="space-y-3">
-        <h2 className="text-[18px] font-semibold text-[var(--text-primary)]">六大可热插拔模型适配器接口位</h2>
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {ADAPTER_SLOTS.map((slot) => (
-            <div
-              key={slot.name}
-              className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4"
+      {/* 实测联调沙盒条：直接验证 @billable_call 自动落账与 Animatic-First 拦截 */}
+      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">
+              @billable_call 自动计费与硬门禁实测沙盒
+            </h2>
+            <p className="mt-0.5 text-[12.5px] text-[var(--text-muted)]">
+              选择测试项目后，可一键触发 LLM / TTS / 关键帧自动计费入账，或点击 Video 验证未锁 Animatic 时的 409 硬阻断。
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={probeProjectId}
+              onChange={(e) => setProbeProjectId(e.target.value)}
+              className="px-3 py-1.5 text-[13px]"
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-[14px] font-semibold text-[var(--accent-bright)]">{slot.name}</span>
-                <span className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[12px] text-[var(--text-muted)]">
-                  {slot.phase}
-                </span>
-              </div>
-              <p className="mt-2 text-[13px] text-[var(--text-primary)]">{slot.role}</p>
-              <p className="mt-1 text-[12px] text-[var(--text-muted)]">计划路由：{slot.targets}</p>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}（{p.animatic_locked ? "已锁预演" : "未锁预演"}）
+                </option>
+              ))}
+            </select>
+            {(["llm", "tts", "image", "video"] as ProviderSlot[]).map((slot) => (
+              <button
+                key={slot}
+                type="button"
+                disabled={probeBusy !== null}
+                onClick={() => void handleSandboxProbe(slot)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
+                  slot === "video"
+                    ? "border-[rgba(248,113,113,0.4)] bg-[var(--danger-surface)] text-[#fecaca] hover:bg-[rgba(248,113,113,0.2)]"
+                    : "border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--accent-border)]"
+                }`}
+              >
+                <Play className="h-3.5 w-3.5" />
+                {probeBusy === slot ? "运行中..." : slot === "video" ? "红队测 Video 门禁" : `计费测 ${slot.toUpperCase()}`}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {probeResult && (
+          <div
+            className={`mt-4 flex items-start gap-2.5 rounded-xl border px-4 py-3 text-[13px] ${
+              probeResult.ok
+                ? "border-[rgba(52,211,153,0.4)] bg-[var(--ok-surface)] text-[#a7f3d0]"
+                : "border-[rgba(248,113,113,0.45)] bg-[var(--danger-surface)] text-[#fecaca]"
+            }`}
+          >
+            {probeResult.ok ? (
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ok)]" />
+            ) : (
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--danger)]" />
+            )}
+            <div className="min-w-0">
+              <div className="font-semibold">{probeResult.title}</div>
+              <div className="mt-0.5 break-all text-[12.5px] opacity-90">{probeResult.detail}</div>
             </div>
-          ))}
+          </div>
+        )}
+      </section>
+
+      {/* 六大可热切换 ProviderAdapter 槽位矩阵 */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-[18px] font-semibold text-[var(--text-primary)]">六大可热插拔模型适配器路由表</h2>
+          <span className="text-[12.5px] text-[var(--text-muted)]">
+            默认启用离线确定性引擎（零 Key 即可全链路联调），随时可热切真实云端 API 或本地 4080
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {slots.map((s) => {
+            const isEditing = editingSlot === s.slot;
+            const ping = pingMap[s.slot];
+            return (
+              <div
+                key={s.slot}
+                className="flex flex-col justify-between rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="font-mono text-[13px] font-semibold uppercase tracking-wider text-[var(--accent-bright)]">
+                        {s.slot}
+                      </span>
+                      <div className="mt-0.5 text-[14.5px] font-semibold text-[var(--text-primary)]">
+                        {s.slot_label}
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ${
+                        s.is_mock
+                          ? "border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]"
+                          : "bg-[var(--ok-surface)] text-[var(--ok)]"
+                      }`}
+                    >
+                      {s.is_mock ? "离线确定性" : "云端 / 本地直连"}
+                    </span>
+                  </div>
+
+                  {!isEditing ? (
+                    <div className="mt-3.5 space-y-2 text-[13px]">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[var(--text-muted)]">当前驱动</span>
+                        <span className="font-mono text-[var(--text-primary)]">{s.provider}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[var(--text-muted)]">当前模型</span>
+                        <span className="font-mono text-[var(--accent-bright)]">{s.model_name}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[var(--text-muted)]">API 密钥</span>
+                        <span className="inline-flex items-center gap-1 font-mono text-[12px] text-[var(--text-secondary)]">
+                          <KeyRound className="h-3 w-3 text-[var(--text-muted)]" />
+                          {s.has_api_key ? s.api_key_masked : "未配置（离线免密）"}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[var(--text-muted)]">计费单价</span>
+                        <span className="tabular text-[12.5px] text-[var(--text-secondary)]">
+                          {s.pricing.is_local_free
+                            ? "¥0.00（本地 4080）"
+                            : s.pricing.unit_name === "tokens"
+                              ? `¥${s.pricing.input_cny_per_1k}/¥${s.pricing.output_cny_per_1k} 每千tok`
+                              : `¥${s.pricing.unit_cny || s.pricing.input_cny_per_1k} / ${s.pricing.unit_name}`}
+                        </span>
+                      </div>
+                      <p className="pt-1 text-[12px] leading-relaxed text-[var(--text-muted)]">{s.notes}</p>
+                    </div>
+                  ) : (
+                    <div className="mt-3.5 space-y-2.5">
+                      <div>
+                        <label className="text-[11.5px] text-[var(--text-muted)]">快速选择供应商预设</label>
+                        <select
+                          value={formProvider}
+                          onChange={(e) => applyPreset(s, e.target.value)}
+                          className="mt-1 w-full px-2.5 py-1.5 text-[13px]"
+                        >
+                          {s.presets.map((p) => (
+                            <option key={p.provider} value={p.provider}>
+                              {p.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[11.5px] text-[var(--text-muted)]">模型名称</label>
+                        <input
+                          value={formModel}
+                          onChange={(e) => setFormModel(e.target.value)}
+                          className="mt-1 w-full px-2.5 py-1.5 text-[13px]"
+                        />
+                      </div>
+                      {formProvider !== "mock_offline" && (
+                        <>
+                          <div>
+                            <label className="text-[11.5px] text-[var(--text-muted)]">Base URL</label>
+                            <input
+                              value={formBaseUrl}
+                              onChange={(e) => setFormBaseUrl(e.target.value)}
+                              placeholder="https://api.deepseek.com/v1"
+                              className="mt-1 w-full px-2.5 py-1.5 text-[13px]"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-[11.5px] text-[var(--text-muted)]">
+                              API Key（留空保留原密钥，已加密脱敏展示）
+                            </label>
+                            <input
+                              type="password"
+                              value={formApiKey}
+                              onChange={(e) => setFormApiKey(e.target.value)}
+                              placeholder={s.api_key_masked || "sk-..."}
+                              className="mt-1 w-full px-2.5 py-1.5 text-[13px]"
+                            />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {ping && (
+                    <div
+                      className={`mt-3 rounded-lg border px-2.5 py-1.5 text-[12px] ${
+                        ping.ok
+                          ? "border-[rgba(52,211,153,0.35)] bg-[var(--ok-surface)] text-[#a7f3d0]"
+                          : "border-[rgba(248,113,113,0.4)] bg-[var(--danger-surface)] text-[#fecaca]"
+                      }`}
+                    >
+                      {ping.ok ? "连通正常" : "连通失败"}（{ping.latency_ms}ms）：{ping.message}
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-4 flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+                  {!isEditing ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busySlot === s.slot}
+                        onClick={() => void handlePing(s.slot)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-1.5 text-[12.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      >
+                        <Wifi className="h-3.5 w-3.5 text-[var(--accent)]" />
+                        {busySlot === s.slot ? "体检中..." : "连通性体检"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => startEdit(s)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent-surface)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--accent-bright)] hover:bg-[rgba(242,201,76,0.2)]"
+                      >
+                        配置 / 热切换
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setEditingSlot(null)}
+                        className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-[12.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busySlot === s.slot}
+                        onClick={() => void handleSaveSlot(s.slot)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-[12.5px] font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-bright)]"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        保存并热生效
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
     </div>

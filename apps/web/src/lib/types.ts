@@ -103,6 +103,7 @@ export interface BudgetSnapshot {
   project_id: string;
   budget_cap_cny: number;
   spent_cny: number;
+  reserved_cny: number;
   retry_cost_cny: number;
   wasted_take_cny: number;
   remaining_cny: number;
@@ -225,4 +226,61 @@ export interface JobSseEvent {
   message: string;
   payload: Record<string, unknown>;
   timestamp: string;
+}
+
+export type ProviderSlot = "llm" | "vision" | "image" | "video" | "tts" | "music_sfx";
+
+export interface ProviderPreset {
+  provider: string;
+  label: string;
+  base_url: string;
+  model_name: string;
+}
+
+export interface ProviderSlotInfo {
+  slot: ProviderSlot;
+  slot_label: string;
+  provider: string;
+  model_name: string;
+  base_url: string;
+  has_api_key: boolean;
+  api_key_masked: string | null;
+  enabled: boolean;
+  is_mock: boolean;
+  is_overridden: boolean;
+  notes: string;
+  pricing: {
+    unit_name: string;
+    input_cny_per_1k: number;
+    output_cny_per_1k: number;
+    unit_cny: number;
+    min_charge_cny: number;
+    is_local_free: boolean;
+  };
+  presets: ProviderPreset[];
+}
+
+export interface ProvidersOverview {
+  slots: ProviderSlotInfo[];
+  total_reserved_cny: number;
+  active_reservations: number;
+  config_file: string;
+}
+
+export interface ProviderPingResponse {
+  ok: boolean;
+  slot: ProviderSlot;
+  provider: string;
+  model_name: string;
+  latency_ms: number;
+  message: string;
+  is_mock: boolean;
+  details: Record<string, unknown>;
+}
+
+export interface ProviderSandboxProbeResponse {
+  slot: ProviderSlot;
+  output: Record<string, unknown>;
+  ledger_entries: CostLedgerItem[];
+  budget: BudgetSnapshot;
 }

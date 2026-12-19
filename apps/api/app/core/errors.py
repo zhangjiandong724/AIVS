@@ -102,19 +102,23 @@ class BudgetExceededError(DomainError):
         spent_cny: float,
         estimated_cny: float,
         budget_cap_cny: float,
+        reserved_cny: float = 0.0,
     ) -> None:
+        projected = round(spent_cny + reserved_cny + estimated_cny, 2)
+        reserve_note = f" + 并发预占 ¥{reserved_cny:.2f}" if reserved_cny > 0 else ""
         super().__init__(
             code="BUDGET_CIRCUIT_BREAKER",
             message=(
-                f"项目算力预算熔断：当前已耗 ¥{spent_cny:.2f} + 本次预计 ¥{estimated_cny:.2f}"
+                f"项目算力预算熔断：当前已耗 ¥{spent_cny:.2f}{reserve_note} + 本次预计 ¥{estimated_cny:.2f}"
                 f" 超过项目红线 ¥{budget_cap_cny:.2f}，已强制拦截发包，请由负责人手动提额放行。"
             ),
             status_code=402,
             detail={
                 "project_id": project_id,
                 "spent_cny": spent_cny,
+                "reserved_cny": round(reserved_cny, 2),
                 "estimated_cny": estimated_cny,
-                "projected_total_cny": round(spent_cny + estimated_cny, 2),
+                "projected_total_cny": projected,
                 "budget_cap_cny": budget_cap_cny,
             },
         )
@@ -136,4 +140,54 @@ class ComplianceGateError(DomainError):
                 "watermark_enforced": True,
                 "blocked_media_ids": blocked_media_ids,
             },
+        )
+
+
+class ProviderConfigError(DomainError):
+    """模型供应商配置缺失或参数不合法。"""
+
+    def __init__(self, slot: str, provider: str, reason: str) -> None:
+        super().__init__(
+            code="PROVIDER_CONFIG_ERROR",
+            message=f"模型槽位 [{slot}]（驱动 {provider}）配置不完整或非法：{reason}",
+            status_code=400,
+            detail={"slot": slot, "provider": provider, "reason": reason},
+        )
+
+
+class ProviderInvocationError(DomainError):
+    """上游模型或本地推理引擎调用失败。"""
+
+    def __init__(
+        self,
+        slot: str,
+        provider: str,
+        model_name: str,
+        reason: str,
+        *,
+        http_status: int | None = None,
+    ) -> None:
+        super().__init__(
+            code="PROVIDER_INVOCATION_ERROR",
+            message=f"模型调用失败 [{slot}/{provider}/{model_name}]：{reason}",
+            status_code=502,
+            detail={
+                "slot": slot,
+                "provider": provider,
+                "model_name": model_name,
+                "http_status": http_status,
+                "reason": reason,
+            },
+        )
+
+
+class StructuredOutputValidationError(DomainError):
+    """LLM 结构化输出在达到最大修复重试后仍未通过 Pydantic Schema 校验。"""
+
+    def __init__(self, schema_name: str, attempts: int, last_error: str) -> None:
+        super().__init__(
+            code="STRUCTURED_OUTPUT_INVALID",
+            message=f"模型输出经 {attempts} 次强 Schema 校验与自愈重试后仍不符合 [{schema_name}] 契约：{last_error}",
+            status_code=502,
+            detail={"schema_name": schema_name, "attempts": attempts, "last_error": last_error},
         )

@@ -354,6 +354,7 @@ class BudgetSnapshotRead(BaseModel):
     project_id: str
     budget_cap_cny: float
     spent_cny: float
+    reserved_cny: float = 0.0
     retry_cost_cny: float
     wasted_take_cny: float
     remaining_cny: float

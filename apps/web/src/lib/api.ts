@@ -17,6 +17,11 @@ import type {
   OrderStatus,
   ProjectItem,
   ProjectStage,
+  ProviderPingResponse,
+  ProviderSandboxProbeResponse,
+  ProviderSlot,
+  ProviderSlotInfo,
+  ProvidersOverview,
   SeriesItem,
   TargetPlatform,
 } from "./types";
@@ -236,4 +241,30 @@ export const api = {
   }) => request<JobItem>("/api/v1/jobs", { method: "POST", body: JSON.stringify(body) }),
   cancelJob: (jobId: string) => request<JobItem>(`/api/v1/jobs/${jobId}/cancel`, { method: "POST" }),
   retryJob: (jobId: string) => request<JobItem>(`/api/v1/jobs/${jobId}/retry`, { method: "POST" }),
+
+  // Providers & Billable Sandbox (Phase 2 Step 2.1)
+  listProviders: () => request<ProvidersOverview>("/api/v1/providers"),
+  updateProviderSlot: (
+    slot: ProviderSlot,
+    body: {
+      provider?: string;
+      model_name?: string;
+      base_url?: string;
+      api_key?: string;
+      clear_api_key?: boolean;
+      enabled?: boolean;
+      notes?: string;
+    }
+  ) =>
+    request<ProviderSlotInfo>(`/api/v1/providers/${slot}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  pingProviderSlot: (slot: ProviderSlot) =>
+    request<ProviderPingResponse>(`/api/v1/providers/${slot}/ping`, { method: "POST" }),
+  runProviderSandboxProbe: (body: { project_id: string; slot: ProviderSlot; prompt?: string; stage?: string }) =>
+    request<ProviderSandboxProbeResponse>("/api/v1/providers/sandbox/billable-probe", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
 };
