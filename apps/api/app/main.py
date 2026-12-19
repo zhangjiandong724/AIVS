@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from app.core.config import Settings, get_settings
 from app.core.database import DatabaseManager
 from app.core.errors import DomainError
-from app.routers import bible, health, orders, projects, series
+from app.routers import bible, health, media, orders, projects, series
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -85,6 +85,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(projects.router)
     app.include_router(bible.router)
     app.include_router(orders.router)
+    app.include_router(media.router)
 
     return app
 

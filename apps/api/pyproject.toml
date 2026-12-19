@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aivs-api"
-version = "2.0.0-alpha.1"
+version = "2.0.0-alpha.2"
 description = "AIVS 2.0 工业级 AI 视频创意与制片引擎核心后端"
 requires-python = ">=3.11"
 dependencies = [
@@ -14,6 +14,7 @@ dependencies = [
     "alembic>=1.14.0,<2.0.0",
     "pydantic>=2.9.0,<3.0.0",
     "pydantic-settings>=2.6.0,<3.0.0",
+    "python-multipart>=0.0.18,<1.0.0",
 ]
 
 [project.optional-dependencies]
@@ -21,6 +22,10 @@ dev = [
     "pytest>=8.3.0,<9.0.0",
     "httpx>=0.27.0,<1.0.0",
 ]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

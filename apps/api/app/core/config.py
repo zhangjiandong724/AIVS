@@ -20,13 +20,22 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "AIVS 2.0 Studio Engine"
-    app_version: str = "2.0.0-alpha.1"
+    app_version: str = "2.0.0-alpha.2"
     env: str = "development"
     host: str = "127.0.0.1"
     port: int = 8000
 
     storage_dir: Path = Field(default_factory=lambda: WORKSPACE_ROOT / "storage")
     database_url: str | None = None
+
+    # 媒体二进制工具覆盖路径（未指定时自动探测 PATH 与 WinGet 目录）
+    ffmpeg_bin: str | None = None
+    ffprobe_bin: str | None = None
+
+    # 流式大文件摄取与 HTTP Range 参数
+    max_upload_size_bytes: int = 10 * 1024 * 1024 * 1024  # 10 GiB 流式上限（告别 V1 15MB 限制）
+    upload_chunk_bytes: int = 1024 * 1024                 # 1 MiB 写盘分片
+    stream_chunk_bytes: int = 256 * 1024                  # 256 KiB HTTP Range 传输分片
 
     # 商业红线默认参数（严格遵循 AIVS 2.0 定稿方案）
     default_budget_cap_cny: float = 150.0
@@ -48,6 +57,14 @@ class Settings(BaseSettings):
         return self.storage_dir.resolve()
 
     @property
+    def cas_dir(self) -> Path:
+        return self.resolved_storage_dir / "cas"
+
+    @property
+    def thumbs_dir(self) -> Path:
+        return self.resolved_storage_dir / "renders" / "thumbs"
+
+    @property
     def resolved_database_url(self) -> str:
         if self.database_url:
             return self.database_url
@@ -55,9 +72,9 @@ class Settings(BaseSettings):
         return f"sqlite:///{db_path.as_posix()}"
 
     def ensure_storage_layout(self) -> None:
-        """确保存储目录结构完整（CAS / mounts / renders / comfyui-templates）。"""
+        """确保存储目录结构完整（CAS / mounts / renders/thumbs / comfyui-templates）。"""
         base = self.resolved_storage_dir
-        for sub in ("", "cas", "mounts", "renders", "comfyui-templates"):
+        for sub in ("", "cas", "mounts", "renders", "renders/thumbs", "comfyui-templates"):
             (base / sub).mkdir(parents=True, exist_ok=True)
 
 

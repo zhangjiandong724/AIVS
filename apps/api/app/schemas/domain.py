@@ -440,3 +440,115 @@ class ClientOrderRead(BaseModel):
     financials: OrderFinancialsRead
     created_at: str
     updated_at: str
+
+
+# ---------------------------------------------------------------------------
+# MediaFile（零拷贝本地挂载、CAS 流式上传、版权台账与流式播放）
+# ---------------------------------------------------------------------------
+StorageModeLiteral = Literal["cas_copy", "local_mount", "generated"]
+MediaKindLiteral = Literal["video", "image", "audio", "document"]
+
+
+class MediaMountRequest(BaseModel):
+    path: str = Field(..., min_length=1, max_length=2000)
+    license_status: LicenseStatus = "unverified"
+    license_holder: str | None = Field(default=None, max_length=120)
+    license_expires_at: str | None = Field(default=None, max_length=64)
+    deduplicate: bool = True
+
+    @field_validator("path")
+    @classmethod
+    def _clean_path(cls, v: str) -> str:
+        return _strip_required(v)
+
+
+class MediaMountDirectoryRequest(BaseModel):
+    directory: str = Field(..., min_length=1, max_length=2000)
+    recursive: bool = False
+    license_status: LicenseStatus = "unverified"
+    license_holder: str | None = Field(default=None, max_length=120)
+    license_expires_at: str | None = Field(default=None, max_length=64)
+    deduplicate: bool = True
+
+    @field_validator("directory")
+    @classmethod
+    def _clean_dir(cls, v: str) -> str:
+        return _strip_required(v)
+
+
+class MediaLicenseUpdate(BaseModel):
+    license_status: LicenseStatus
+    license_holder: str | None = Field(default=None, max_length=120)
+    license_expires_at: str | None = Field(default=None, max_length=64)
+
+
+class MediaFileRead(BaseModel):
+    id: str
+    sha256: str
+    original_name: str
+    storage_mode: StorageModeLiteral
+    abs_path: str
+    mime_type: str
+    size_bytes: int
+    duration_ms: int | None
+    width: int | None
+    height: int | None
+    fps: float | None
+    license_status: LicenseStatus
+    license_holder: str | None
+    license_expires_at: str | None
+    metadata: dict[str, Any]
+    has_thumbnail: bool
+    stream_url: str
+    thumbnail_url: str | None
+    download_url: str
+    created_at: str
+
+    @classmethod
+    def from_orm_obj(cls, obj: Any) -> MediaFileRead:
+        meta = _parse_json_dict(obj.metadata_json)
+        has_thumb = bool(meta.get("has_thumbnail"))
+        return cls(
+            id=obj.id,
+            sha256=obj.sha256,
+            original_name=obj.original_name,
+            storage_mode=obj.storage_mode,
+            abs_path=obj.abs_path,
+            mime_type=obj.mime_type,
+            size_bytes=obj.size_bytes,
+            duration_ms=obj.duration_ms,
+            width=obj.width,
+            height=obj.height,
+            fps=obj.fps,
+            license_status=obj.license_status,
+            license_holder=obj.license_holder,
+            license_expires_at=obj.license_expires_at,
+            metadata=meta,
+            has_thumbnail=has_thumb,
+            stream_url=f"/api/v1/media/{obj.id}/stream",
+            thumbnail_url=f"/api/v1/media/{obj.id}/thumbnail" if has_thumb else None,
+            download_url=f"/api/v1/media/{obj.id}/download",
+            created_at=obj.created_at,
+        )
+
+
+class MediaIngestResponse(BaseModel):
+    media: MediaFileRead
+    deduplicated: bool
+
+
+class MediaDirectoryMountResponse(BaseModel):
+    directory: str
+    mounted_count: int
+    deduplicated_count: int
+    skipped_count: int
+    failed_count: int
+    skipped_files: list[str]
+    failed_files: list[dict[str, str]]
+    items: list[MediaFileRead]
+
+
+class MediaDeleteResponse(BaseModel):
+    deleted_id: str
+    storage_mode: StorageModeLiteral
+    physical_file_deleted: bool

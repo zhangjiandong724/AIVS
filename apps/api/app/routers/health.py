@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 
 from app.core.database import DatabaseManager
+from app.core.media_probe import find_media_binary
 from app.deps import get_db_manager
 from app.schemas.domain import HealthResponse
 
@@ -52,8 +53,8 @@ def health_check(
 ) -> HealthResponse:
     settings = request.app.state.settings
     db_info = db_manager.inspect_sqlite_pragmas()
-    ffmpeg_path = shutil.which("ffmpeg")
-    ffprobe_path = shutil.which("ffprobe")
+    ffmpeg_path = find_media_binary("ffmpeg", settings.ffmpeg_bin)
+    ffprobe_path = find_media_binary("ffprobe", settings.ffprobe_bin)
 
     is_healthy = (
         db_info["journal_mode"] == "wal"
