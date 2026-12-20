@@ -17,7 +17,7 @@ from app.core.job_engine import JobEngine
 from app.core.skills_store import SkillStore
 from app.providers.billing import BillableProviderGateway
 from app.providers.registry import ProviderRegistry
-from app.routers import bible, health, jobs, media, orders, projects, providers, series, skills
+from app.routers import bible, health, jobs, media, orders, projects, providers, reference_analysis, series, skills
 from app.workers.builtin_handlers import register_builtin_handlers
 
 
@@ -25,10 +25,10 @@ def create_app(settings: Settings | None = None, *, auto_recover_jobs: bool = Tr
     cfg = settings or get_settings()
     db_manager = DatabaseManager(cfg)
     job_engine = JobEngine(db_manager, cfg, auto_recover=auto_recover_jobs)
-    register_builtin_handlers(job_engine)
     reservation_registry = BudgetReservationRegistry()
     provider_registry = ProviderRegistry(cfg)
     provider_gateway = BillableProviderGateway(provider_registry, reservation_registry=reservation_registry)
+    register_builtin_handlers(job_engine, provider_gateway=provider_gateway)
     skill_store = SkillStore(cfg)
 
     @asynccontextmanager
@@ -109,6 +109,7 @@ def create_app(settings: Settings | None = None, *, auto_recover_jobs: bool = Tr
     app.include_router(media.router)
     app.include_router(jobs.router)
     app.include_router(providers.router)
+    app.include_router(reference_analysis.router)
     app.include_router(skills.router)
 
     return app

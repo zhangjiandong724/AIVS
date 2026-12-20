@@ -51,6 +51,7 @@ import type {
   TargetPlatform,
 } from "@/lib/types";
 import { BrandMark, FloatingIcon3D, SIX_PIPELINE_STEPS, type StepId } from "./StudioIcons3D";
+import { ReferenceAnalysisPanel } from "./ReferenceAnalysisPanel";
 
 interface ProjectWorkbenchViewProps {
   project: ProjectItem;
@@ -714,8 +715,8 @@ export function ProjectWorkbenchView({
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-          {/* 左栏 244px：6 大步骤 3D 图标分段进度导轨 + 底部共享工具箱 */}
-          <aside className="flex shrink-0 flex-col border-b border-[var(--border-subtle)] bg-[var(--bg-rail)] lg:w-[244px] lg:border-b-0 lg:border-r">
+          {/* 左栏 220-244px：6 大步骤 3D 图标分段进度导轨 + 底部共享工具箱 */}
+          <aside className="flex shrink-0 flex-col border-b border-[var(--border-subtle)] bg-[var(--bg-rail)] lg:w-[216px] xl:w-[240px] lg:border-b-0 lg:border-r">
             <div className="border-b border-[var(--border-subtle)] px-3.5 py-3">
               <div className="flex items-center justify-between text-[12px] text-[var(--text-muted)]">
                 <span>六大制片进度</span>
@@ -905,9 +906,9 @@ export function ProjectWorkbenchView({
               </div>
             )}
 
-            {/* 大类内嵌子目竖栏 + 单步结构化操作区 */}
-            <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-              <div className="flex gap-1 overflow-x-auto border-b border-[var(--border-subtle)] bg-[#0c0d10] p-3 md:w-[156px] md:shrink-0 md:flex-col md:border-b-0 md:border-r">
+            {/* 大类内嵌子目栏（窄屏顶部横轨，宽屏左侧 148px 竖栏） + 单步结构化操作区 */}
+            <div className="flex min-h-0 flex-1 flex-col xl:flex-row">
+              <div className="flex gap-1.5 overflow-x-auto border-b border-[var(--border-subtle)] bg-[#0c0d10] px-4 py-2.5 xl:w-[148px] xl:shrink-0 xl:flex-col xl:border-b-0 xl:border-r xl:p-3">
                 {activeStep.subItems.map((sub) => {
                   const subActive = activeSubId === sub.id;
                   return (
@@ -930,7 +931,7 @@ export function ProjectWorkbenchView({
                 })}
               </div>
 
-              <div className="flex-1 overflow-y-auto p-6">
+              <div className="min-w-0 flex-1 overflow-y-auto p-5 xl:p-6">
                 {/* STEP 01 子目实现 */}
                 {activeStepId === "step1" && activeSubId === "setup" && (
                   <form onSubmit={handleSaveProjectFields} className="max-w-2xl space-y-5">
@@ -1159,6 +1160,17 @@ export function ProjectWorkbenchView({
                   </div>
                 )}
 
+                {activeStepId === "step1" && activeSubId === "ref" && (
+                  <ReferenceAnalysisPanel
+                    projectId={project.id}
+                    media={media}
+                    onOpenFileDrawer={onOpenFileDrawer}
+                    onRefreshProjectData={loadProjectData}
+                    onRefreshAll={onRefreshAll}
+                    onNotify={onNotify}
+                  />
+                )}
+
                 {/* STEP 02 资产圣经子目实现 */}
                 {activeStepId === "step2" && activeSubId === "product" && (
                   <div className="max-w-3xl">
@@ -1281,9 +1293,9 @@ export function ProjectWorkbenchView({
                   </div>
                 )}
 
-                {/* Phase 2-5 标准化预留接口面板（Step 01 ref / Step 03 / Step 04 linter+safezone / Step 05 / Step 06） */}
+                {/* Phase 2-5 标准化预留接口面板（Step 03 / Step 04 linter+safezone / Step 05 / Step 06） */}
                 {!(
-                  (activeStepId === "step1" && ["setup", "brief", "budget"].includes(activeSubId)) ||
+                  activeStepId === "step1" ||
                   activeStepId === "step2" ||
                   (activeStepId === "step4" && activeSubId === "gate")
                 ) && (
@@ -1330,9 +1342,9 @@ export function ProjectWorkbenchView({
             </div>
           </main>
 
-          {/* 右栏 312px：LOX 级三标签助手舱（智能体 / 问题与门禁 / 文件调用） */}
+          {/* 右栏 256-304px：LOX 级三标签助手舱（智能体 / 问题与门禁 / 文件调用） */}
           {rightOpen && (
-            <aside className="flex shrink-0 flex-col border-t border-[var(--border-subtle)] bg-[var(--bg-rail)] lg:w-[312px] lg:border-l lg:border-t-0">
+            <aside className="flex shrink-0 flex-col border-t border-[var(--border-subtle)] bg-[var(--bg-rail)] lg:w-[256px] xl:w-[300px] lg:border-l lg:border-t-0">
               <div className="grid grid-cols-3 border-b border-[var(--border-subtle)] text-[13px]">
                 {[
                   { id: "agent" as const, label: "智能体" },

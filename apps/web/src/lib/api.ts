@@ -23,6 +23,8 @@ import type {
   ProviderSlot,
   ProviderSlotInfo,
   ProvidersOverview,
+  ReferenceAnalysisQueuedResponse,
+  ReferenceAnalysisRecord,
   RoutingStrategy,
   SeriesItem,
   SkillRecipeItem,
@@ -311,4 +313,27 @@ export const api = {
     }),
   deleteSkill: (skillId: string) =>
     request<{ deleted: boolean; id: string }>(`/api/v1/skills/${skillId}`, { method: "DELETE" }),
+
+  // Reference Video Multimodal Analysis (Phase 2 Step 2.2)
+  submitReferenceAnalysis: (
+    projectId: string,
+    body: {
+      media_id: string;
+      scene_threshold?: number;
+      custom_focus?: string;
+      model_tier?: "fast" | "balanced" | "pro";
+    }
+  ) =>
+    request<ReferenceAnalysisQueuedResponse>(`/api/v1/projects/${projectId}/reference-analysis`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  listReferenceAnalyses: (projectId: string) =>
+    request<ReferenceAnalysisRecord[]>(`/api/v1/projects/${projectId}/reference-analysis`),
+  getReferenceAnalysis: (projectId: string, analysisId: string) =>
+    request<ReferenceAnalysisRecord>(`/api/v1/projects/${projectId}/reference-analysis/${analysisId}`),
+  applyReferenceToBrief: (projectId: string, analysisId: string) =>
+    request<ProjectItem>(`/api/v1/projects/${projectId}/reference-analysis/${analysisId}/apply-to-brief`, {
+      method: "POST",
+    }),
 };

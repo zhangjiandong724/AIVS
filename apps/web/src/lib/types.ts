@@ -321,3 +321,138 @@ export interface SkillsListResponse {
   total: number;
   items: SkillRecipeItem[];
 }
+
+export interface SilenceSegment {
+  start_ms: number;
+  end_ms: number;
+  duration_ms: number;
+}
+
+export interface AudioCadenceMetrics {
+  has_audio: boolean;
+  integrated_lufs: number | null;
+  loudness_range_lu: number | null;
+  true_peak_dbfs: number | null;
+  silence_segments: SilenceSegment[];
+  speech_activity_segments: SilenceSegment[];
+  speech_ratio_pct: number;
+  audio_rhythm_label: string;
+}
+
+export interface HookAnalysis {
+  window_ms: number;
+  cuts_in_hook: number;
+  first_cut_ms: number | null;
+  hook_intensity: "high" | "medium" | "low";
+  hook_summary: string;
+  recommended_hook_formula: string;
+}
+
+export interface ReferenceBeatDetail {
+  beat_index: number;
+  start_ms: number;
+  end_ms: number;
+  duration_ms: number;
+  cut_type: "hard_cut" | "virtual_cadence";
+  shot_scale: string;
+  camera_motion: string;
+  visual_focus: string;
+  emotion_beat: string;
+  in_hook_window: boolean;
+  has_frame_thumb: boolean;
+  frame_url: string | null;
+}
+
+export interface ShotDurationHistogram {
+  ultra_fast_under_1500ms: number;
+  fast_1500_3000ms: number;
+  standard_3000_5000ms: number;
+  slow_over_5000ms: number;
+}
+
+export interface ReferenceVideoMeta {
+  duration_ms: number;
+  width: number | null;
+  height: number | null;
+  resolution: string;
+  fps: number;
+  aspect_ratio_label: string;
+  has_audio: boolean;
+  video_codec: string | null;
+  audio_codec: string | null;
+}
+
+export interface VideoStructureDNA {
+  duration_ms: number;
+  resolution: string;
+  fps: number;
+  hook_window_ms: number;
+  hook_summary: string;
+  pacing_style: string;
+  average_shot_ms: number;
+  scene_beats: Array<{
+    beat_index: number;
+    start_ms: number;
+    end_ms: number;
+    shot_scale: string;
+    camera_motion: string;
+    visual_focus: string;
+    emotion_beat: string;
+  }>;
+  visual_keywords: string[];
+  audio_notes: string;
+}
+
+export interface ReferenceAnalysisResult {
+  analysis_id: string;
+  project_id: string;
+  media_id: string;
+  media_name: string;
+  analyzed_at: string;
+  provider: string;
+  model_name: string;
+  is_mock: boolean;
+  cost_cny: number;
+  ledger_ids: string[];
+  scene_cut_threshold: number;
+  video_meta: ReferenceVideoMeta;
+  hard_cut_count: number;
+  total_beats: number;
+  cuts_per_minute: number;
+  average_shot_ms: number;
+  min_shot_ms: number;
+  max_shot_ms: number;
+  shot_duration_histogram: ShotDurationHistogram;
+  hook: HookAnalysis;
+  audio_cadence: AudioCadenceMetrics;
+  dna: VideoStructureDNA;
+  beats: ReferenceBeatDetail[];
+  brief_injection_snippet: string;
+}
+
+export interface ReferenceAnalysisQueuedResponse {
+  analysis_id: string;
+  job_id: string;
+  project_id: string;
+  media_id: string;
+  media_name: string;
+  status: string;
+  estimated_cost_cny: number;
+  provider: string;
+  model_name: string;
+  is_mock: boolean;
+  sse_url: string;
+}
+
+export interface ReferenceAnalysisRecord {
+  analysis_id: string;
+  job_id: string;
+  project_id: string;
+  media_id: string;
+  status: string;
+  progress_pct: number;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+  result: ReferenceAnalysisResult | null;
+}

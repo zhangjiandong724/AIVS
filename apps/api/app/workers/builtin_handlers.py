@@ -9,7 +9,9 @@ from sqlalchemy import select
 from app.core.compliance import _collect_project_media_ids, evaluate_compliance_gate
 from app.core.job_engine import JobContext, JobEngine
 from app.core.media_ingest import EXTENSION_TO_MIME, mount_local_file
+from app.core.reference_analyzer import run_reference_video_analysis
 from app.models.domain import MediaFile, Project
+from app.providers.billing import BillableProviderGateway
 
 
 def handle_media_mount_directory(payload: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
@@ -157,7 +159,46 @@ def handle_synthetic_workload(payload: dict[str, Any], ctx: JobContext) -> dict[
     }
 
 
-def register_builtin_handlers(engine: JobEngine) -> None:
+def _make_reference_video_analyze_handler(provider_gateway: BillableProviderGateway):
+    def handle_reference_video_analyze(payload: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+        project_id = str(payload.get("project_id") or ctx.project_id or "").strip()
+        media_id = str(payload.get("media_id") or "").strip()
+        if not project_id or not media_id:
+            raise ValueError("payload 缺少必填字段 project_id 或 media_id")
+
+        threshold = float(payload.get("scene_threshold", 0.26))
+        custom_focus = str(payload.get("custom_focus") or "")
+        raw_tier = str(payload.get("model_tier") or "balanced")
+        model_tier = raw_tier if raw_tier in ("fast", "balanced", "pro") else "balanced"
+
+        result = run_reference_video_analysis(
+            analysis_id=ctx.job_id,
+            project_id=project_id,
+            media_id=media_id,
+            db_manager=ctx.db_manager,
+            settings=ctx.settings,
+            provider_gateway=provider_gateway,
+            scene_threshold=threshold,
+            custom_focus=custom_focus,
+            model_tier=model_tier,  # type: ignore[arg-type]
+            report_progress=ctx.report_progress,
+            check_cancelled=ctx.check_cancelled,
+        )
+        return result.model_dump()
+
+    return handle_reference_video_analyze
+
+
+def register_builtin_handlers(
+    engine: JobEngine,
+    *,
+    provider_gateway: BillableProviderGateway | None = None,
+) -> None:
     engine.register_handler("media_mount_directory", handle_media_mount_directory)
     engine.register_handler("project_compliance_audit", handle_project_compliance_audit)
     engine.register_handler("synthetic_workload", handle_synthetic_workload)
+    if provider_gateway is not None:
+        engine.register_handler(
+            "reference_video_analyze",
+            _make_reference_video_analyze_handler(provider_gateway),
+        )
