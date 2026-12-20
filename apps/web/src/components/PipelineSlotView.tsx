@@ -28,6 +28,7 @@ import type {
   ProviderSlot,
   ProviderSlotInfo,
   ProvidersOverview,
+  RoutingStrategy,
 } from "@/lib/types";
 import type { PipelineStepSpec } from "./StudioIcons3D";
 
@@ -240,6 +241,7 @@ export function ModelsSystemView({
   const [formModel, setFormModel] = useState("");
   const [formBaseUrl, setFormBaseUrl] = useState("");
   const [formApiKey, setFormApiKey] = useState("");
+  const [formStrategy, setFormStrategy] = useState<RoutingStrategy>("local_first");
   const [busySlot, setBusySlot] = useState<ProviderSlot | null>(null);
   const [pingMap, setPingMap] = useState<Partial<Record<ProviderSlot, ProviderPingResponse>>>({});
 
@@ -263,6 +265,7 @@ export function ModelsSystemView({
     setFormProvider(slotInfo.provider);
     setFormModel(slotInfo.model_name);
     setFormBaseUrl(slotInfo.base_url);
+    setFormStrategy(slotInfo.routing_strategy || "local_first");
     setFormApiKey("");
   };
 
@@ -282,6 +285,7 @@ export function ModelsSystemView({
         provider: formProvider,
         model_name: formModel,
         base_url: formBaseUrl,
+        routing_strategy: formStrategy,
         ...(formApiKey.trim() ? { api_key: formApiKey.trim() } : {}),
       });
       await onRefreshAll();
@@ -529,6 +533,12 @@ export function ModelsSystemView({
                         </span>
                       </div>
                       <div className="flex items-center justify-between">
+                        <span className="text-[var(--text-muted)]">渠道策略</span>
+                        <span className="rounded bg-[var(--accent-surface)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--accent-bright)]">
+                          {s.routing_strategy_label || "本地 4080 零成本优先"}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
                         <span className="text-[var(--text-muted)]">计费单价</span>
                         <span className="tabular text-[12.5px] text-[var(--text-secondary)]">
                           {s.pricing.is_local_free
@@ -552,6 +562,20 @@ export function ModelsSystemView({
                           {s.presets.map((p) => (
                             <option key={p.provider} value={p.provider}>
                               {p.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[11.5px] text-[var(--text-muted)]">渠道路由策略</label>
+                        <select
+                          value={formStrategy}
+                          onChange={(e) => setFormStrategy(e.target.value as RoutingStrategy)}
+                          className="mt-1 w-full px-2.5 py-1.5 text-[13px]"
+                        >
+                          {(s.available_strategies || []).map((st) => (
+                            <option key={st.id} value={st.id}>
+                              {st.label}
                             </option>
                           ))}
                         </select>

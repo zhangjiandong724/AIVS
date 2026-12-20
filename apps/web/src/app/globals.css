@@ -91,11 +91,96 @@ textarea::placeholder {
   color: #5b6070;
 }
 
-/* LOX 级极简毛玻璃顶栏 */
+/* LOX 级极简毛玻璃顶栏与 72px 超窄暗黑左轨 */
 .lox-topbar {
-  background: rgba(11, 12, 14, 0.8);
+  background: rgba(11, 12, 14, 0.72);
   backdrop-filter: blur(20px);
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.cinema-left-rail {
+  background: rgba(9, 10, 13, 0.94);
+  backdrop-filter: blur(18px);
+  border-right: 1px solid var(--border-subtle);
+}
+
+/* 电影厂级斜体大字轻微双色微光层次 */
+.cinema-display-title {
+  font-style: italic;
+  letter-spacing: -0.03em;
+  text-shadow:
+    -1px 0 rgba(242, 201, 76, 0.38),
+    1px 0 rgba(96, 165, 250, 0.24),
+    0 12px 38px rgba(0, 0, 0, 0.72);
+}
+
+/* 错落高差（Staggered Offset）竖版动态卡 */
+.stagger-card {
+  position: relative;
+  border: 1px solid var(--border-subtle);
+  background: linear-gradient(180deg, rgba(20, 22, 28, 0.94) 0%, rgba(11, 12, 15, 0.98) 100%);
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.stagger-card:hover {
+  transform: translateY(-6px);
+  border-color: var(--accent-border);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(242, 201, 76, 0.16);
+}
+
+/* 横向手风琴模型展柜平滑过渡 */
+.model-accordion-strip {
+  transition:
+    flex-grow 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease,
+    background-color 220ms ease;
+}
+
+.vertical-strip-label {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+}
+
+/* 底部悬浮玻璃胶囊操控坞（单模态工坊 / 3D 导演台） */
+.floating-dock {
+  background: rgba(18, 19, 24, 0.88);
+  backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+@keyframes reelProgress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.animate-reel-progress {
+  transform-origin: left center;
+  animation: reelProgress 6s linear forwards;
+}
+
+@keyframes wavePulse {
+  0%, 100% {
+    transform: scaleY(0.45);
+    opacity: 0.6;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.wave-bar {
+  animation: wavePulse 1.1s ease-in-out infinite;
 }
 
 /* 高定 3D 悬浮图标无缝暗底融合与柔和浮起微动效 */

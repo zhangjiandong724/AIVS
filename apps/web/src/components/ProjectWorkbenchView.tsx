@@ -47,6 +47,7 @@ import type {
   MediaFileItem,
   ProjectItem,
   ProjectStage,
+  SkillRecipeItem,
   TargetPlatform,
 } from "@/lib/types";
 import { BrandMark, FloatingIcon3D, SIX_PIPELINE_STEPS, type StepId } from "./StudioIcons3D";
@@ -56,6 +57,8 @@ interface ProjectWorkbenchViewProps {
   allProjects: ProjectItem[];
   media: MediaFileItem[];
   orders: ClientOrderItem[];
+  skills?: SkillRecipeItem[];
+  mountedSkillIds?: string[];
   initialStep: StepId;
   detailRefreshNonce: number;
   onBackHome: () => void;
@@ -65,6 +68,8 @@ interface ProjectWorkbenchViewProps {
   onOpenAddCostModal: (projectId: string, stage: ProjectStage) => void;
   onOpenRaiseBudgetModal: (project: ProjectItem) => void;
   onOpenFileDrawer: () => void;
+  onOpenDirector3D?: () => void;
+  onOpenSkillHub?: () => void;
   onNavigateMedia: () => void;
   onNavigateOrders: () => void;
   onNavigateJobs: () => void;
@@ -77,6 +82,8 @@ export function ProjectWorkbenchView({
   allProjects,
   media,
   orders,
+  skills = [],
+  mountedSkillIds = [],
   initialStep,
   detailRefreshNonce,
   onBackHome,
@@ -86,6 +93,8 @@ export function ProjectWorkbenchView({
   onOpenAddCostModal,
   onOpenRaiseBudgetModal,
   onOpenFileDrawer,
+  onOpenDirector3D,
+  onOpenSkillHub,
   onNavigateMedia,
   onNavigateOrders,
   onNavigateJobs,
@@ -93,6 +102,8 @@ export function ProjectWorkbenchView({
   onNotify,
 }: ProjectWorkbenchViewProps) {
   const [viewMode, setViewMode] = useState<"flow" | "canvas">("flow");
+  const [pipelineTier, setPipelineTier] = useState<"boutique" | "batch_bible">("boutique");
+  const [executionMode, setExecutionMode] = useState<"step_confirm" | "auto_managed">("step_confirm");
   const [activeStepId, setActiveStepId] = useState<StepId>(initialStep);
   const [activeSubId, setActiveSubId] = useState<string>(
     SIX_PIPELINE_STEPS.find((s) => s.id === initialStep)?.subItems[0]?.id || "setup"
@@ -531,6 +542,67 @@ export function ProjectWorkbenchView({
         </div>
 
         <div className="flex items-center gap-2">
+          {/* 双轨制片模式开关（精品 6 步 vs 批量圣经直出 / 逐步确认 vs 智能托管） */}
+          <div className="hidden items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[#0b0c0e] p-0.5 text-[11.5px] xl:inline-flex">
+            <button
+              type="button"
+              onClick={() => {
+                const next = pipelineTier === "boutique" ? "batch_bible" : "boutique";
+                setPipelineTier(next);
+                onNotify(
+                  next === "boutique"
+                    ? "已切换：精品 6 步全流程（高客单商业广告精磨）"
+                    : "已切换：批量圣经直出轨（锁定圣经后快出分镜与成片）",
+                  "info"
+                );
+              }}
+              className={`rounded-md px-2 py-1 font-medium transition-colors ${
+                pipelineTier === "boutique"
+                  ? "bg-[var(--accent-surface)] text-[var(--accent-bright)]"
+                  : "bg-white/10 text-[var(--text-primary)]"
+              }`}
+            >
+              {pipelineTier === "boutique" ? "精品 6 步" : "批量圣经直出"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const next = executionMode === "step_confirm" ? "auto_managed" : "step_confirm";
+                setExecutionMode(next);
+                onNotify(
+                  next === "step_confirm"
+                    ? "执行模式：逐步确认（每步锁稿放行）"
+                    : "执行模式：智能托管（自动推进至 Animatic 门禁，严守不越权）",
+                  "info"
+                );
+              }}
+              className="rounded-md px-2 py-1 text-[var(--text-secondary)] hover:bg-white/[0.06] hover:text-[var(--text-primary)]"
+            >
+              {executionMode === "step_confirm" ? "逐步确认" : "智能托管"}
+            </button>
+          </div>
+
+          {onOpenSkillHub && (
+            <button
+              type="button"
+              onClick={onOpenSkillHub}
+              className="hidden items-center gap-1 rounded-md border border-[var(--accent-border)] bg-[var(--accent-surface)] px-2 py-1 text-[11.5px] font-medium text-[var(--accent-bright)] lg:inline-flex"
+            >
+              <Sparkles className="h-3 w-3" />
+              Skill {mountedSkillIds.length}/{skills.length || 8}
+            </button>
+          )}
+
+          {onOpenDirector3D && (
+            <button
+              type="button"
+              onClick={onOpenDirector3D}
+              className="hidden rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 py-1 text-[11.5px] text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--accent-bright)] md:inline-flex"
+            >
+              3D 导演台
+            </button>
+          )}
+
           <span className="hidden items-center gap-1.5 text-[12px] text-[var(--text-muted)] md:inline-flex">
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--ok)]" />
             {STAGE_LABELS[project.stage]}

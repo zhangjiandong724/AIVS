@@ -17,12 +17,17 @@ import type {
   OrderStatus,
   ProjectItem,
   ProjectStage,
+  ProviderEstimateResponse,
   ProviderPingResponse,
   ProviderSandboxProbeResponse,
   ProviderSlot,
   ProviderSlotInfo,
   ProvidersOverview,
+  RoutingStrategy,
   SeriesItem,
+  SkillRecipeItem,
+  SkillScope,
+  SkillsListResponse,
   TargetPlatform,
 } from "./types";
 
@@ -242,7 +247,7 @@ export const api = {
   cancelJob: (jobId: string) => request<JobItem>(`/api/v1/jobs/${jobId}/cancel`, { method: "POST" }),
   retryJob: (jobId: string) => request<JobItem>(`/api/v1/jobs/${jobId}/retry`, { method: "POST" }),
 
-  // Providers & Billable Sandbox (Phase 2 Step 2.1)
+  // Providers & Billable Sandbox (Phase 2 Step 2.1 + 2.1.5)
   listProviders: () => request<ProvidersOverview>("/api/v1/providers"),
   updateProviderSlot: (
     slot: ProviderSlot,
@@ -254,6 +259,7 @@ export const api = {
       clear_api_key?: boolean;
       enabled?: boolean;
       notes?: string;
+      routing_strategy?: RoutingStrategy;
     }
   ) =>
     request<ProviderSlotInfo>(`/api/v1/providers/${slot}`, {
@@ -262,9 +268,47 @@ export const api = {
     }),
   pingProviderSlot: (slot: ProviderSlot) =>
     request<ProviderPingResponse>(`/api/v1/providers/${slot}/ping`, { method: "POST" }),
+  estimateProviderCost: (body: {
+    slot: ProviderSlot;
+    model_name?: string;
+    routing_strategy?: RoutingStrategy;
+    quantity?: number;
+    duration_s?: number;
+    resolution?: string;
+    text_chars?: number;
+  }) =>
+    request<ProviderEstimateResponse>("/api/v1/providers/estimate", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   runProviderSandboxProbe: (body: { project_id: string; slot: ProviderSlot; prompt?: string; stage?: string }) =>
     request<ProviderSandboxProbeResponse>("/api/v1/providers/sandbox/billable-probe", {
       method: "POST",
       body: JSON.stringify(body),
     }),
+
+  // Skill Recipes (Phase 2 Step 2.1.5)
+  listSkills: (params?: { scope?: string; category?: string; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.scope && params.scope !== "all") qs.set("scope", params.scope);
+    if (params?.category && params.category !== "all") qs.set("category", params.category);
+    if (params?.q?.trim()) qs.set("q", params.q.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<SkillsListResponse>(`/api/v1/skills${suffix}`);
+  },
+  createSkill: (body: {
+    name: string;
+    summary: string;
+    scope: SkillScope;
+    category: string;
+    recommended_model: string;
+    body_markdown: string;
+    tags: string[];
+  }) =>
+    request<SkillRecipeItem>("/api/v1/skills", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteSkill: (skillId: string) =>
+    request<{ deleted: boolean; id: string }>(`/api/v1/skills/${skillId}`, { method: "DELETE" }),
 };

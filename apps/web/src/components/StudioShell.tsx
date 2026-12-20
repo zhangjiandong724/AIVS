@@ -1,7 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Activity, Cpu, FolderOpen, Plus } from "lucide-react";
+import {
+  Activity,
+  Box,
+  Briefcase,
+  Clapperboard,
+  Cpu,
+  FolderKanban,
+  FolderOpen,
+  HardDrive,
+  Home,
+  Plus,
+  Sparkles,
+  Wand2,
+} from "lucide-react";
 import { API_BASE, api } from "@/lib/api";
 import { formatCny } from "@/lib/labels";
 import type {
@@ -15,26 +28,57 @@ import type {
   ProjectItem,
   ProjectStage,
   ProvidersOverview,
+  SkillRecipeItem,
 } from "@/lib/types";
+import { Director3DView } from "./Director3DView";
 import { JobsMonitorView } from "./JobsMonitorView";
 import { MediaCenterView } from "./MediaCenterView";
 import { AddCostModal, NewBibleModal, NewOrderModal, NewProjectModal, RaiseBudgetModal } from "./Modals";
+import { ModalityStudioView } from "./ModalityStudioView";
 import { OrdersView } from "./OrdersView";
 import { BibleHubView, ModelsSystemView } from "./PipelineSlotView";
 import { ProjectWorkbenchView } from "./ProjectWorkbenchView";
 import { ProjectsView } from "./ProjectsView";
 import { QuickFileDrawer } from "./QuickFileDrawer";
+import { SkillHubView } from "./SkillHubView";
+import { StudioHomeView, type ModalityTab } from "./StudioHomeView";
 import { BrandMark, type StepId } from "./StudioIcons3D";
-import { StudioHomeView } from "./StudioHomeView";
 
-type TopCategory = "home" | "projects" | "assets" | "business";
+type RailNavId =
+  | "home"
+  | "projects"
+  | "studio"
+  | "director3d"
+  | "models"
+  | "skills"
+  | "assets"
+  | "business";
+
+const RAIL_ITEMS: Array<{
+  id: RailNavId;
+  label: string;
+  shortLabel: string;
+  icon: typeof Home;
+  badge?: string;
+}> = [
+  { id: "home", label: "首页", shortLabel: "首页", icon: Home },
+  { id: "projects", label: "项目库", shortLabel: "项目", icon: FolderKanban },
+  { id: "studio", label: "工坊", shortLabel: "工坊", icon: Clapperboard },
+  { id: "director3d", label: "导演台", shortLabel: "3D", icon: Box, badge: "NEW" },
+  { id: "models", label: "大模型", shortLabel: "模型", icon: Cpu },
+  { id: "skills", label: "Skill", shortLabel: "Skill", icon: Sparkles },
+  { id: "assets", label: "资产库", shortLabel: "资产", icon: HardDrive },
+  { id: "business", label: "商业", shortLabel: "商业", icon: Briefcase },
+];
 
 export function StudioShell() {
-  // Layer 1 四大顶栏分类；当 activeProjectId 非空时进入 Layer 2（LOX 三栏项目制片台）
-  const [topCategory, setTopCategory] = useState<TopCategory>("home");
+  const [navId, setNavId] = useState<RailNavId>("home");
+  const [studioTab, setStudioTab] = useState<ModalityTab>("video");
+  const [studioPresetModel, setStudioPresetModel] = useState<string | undefined>(undefined);
   const [assetsSubTab, setAssetsSubTab] = useState<"media" | "bible">("media");
-  const [businessSubTab, setBusinessSubTab] = useState<"orders" | "jobs" | "models">("orders");
+  const [businessSubTab, setBusinessSubTab] = useState<"orders" | "jobs">("orders");
 
+  // 当 activeProjectId 非空时进入 Layer 2（LOX 三栏项目制片台）
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [activeProjectStep, setActiveProjectStep] = useState<StepId>("step1");
 
@@ -45,6 +89,12 @@ export function StudioShell() {
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [queueStatus, setQueueStatus] = useState<JobQueueStatus | null>(null);
   const [providersOverview, setProvidersOverview] = useState<ProvidersOverview | null>(null);
+  const [skills, setSkills] = useState<SkillRecipeItem[]>([]);
+  const [mountedSkillIds, setMountedSkillIds] = useState<string[]>([
+    "skill-commercial-lighting",
+    "skill-ad-law-zero-tolerance",
+  ]);
+
   const [loading, setLoading] = useState(true);
   const [connError, setConnError] = useState<string | null>(null);
   const [sseConnected, setSseConnected] = useState(false);
@@ -67,15 +117,32 @@ export function StudioShell() {
     toastTimer.current = setTimeout(() => setToast(null), 4200);
   }, []);
 
+  const toggleMountSkill = useCallback(
+    (skillId: string) => {
+      setMountedSkillIds((prev) => {
+        const exists = prev.includes(skillId);
+        const next = exists ? prev.filter((id) => id !== skillId) : [...prev, skillId];
+        notify(exists ? "已卸载该 Skill 配方" : "已挂载 Skill 至全局工坊与制片台", "ok");
+        return next;
+      });
+    },
+    [notify]
+  );
+
   const refreshJobs = useCallback(async () => {
     const [jList, qStat] = await Promise.all([api.listJobs(), api.getQueueStatus()]);
     setJobs(jList);
     setQueueStatus(qStat);
   }, []);
 
+  const refreshSkills = useCallback(async () => {
+    const res = await api.listSkills().catch(() => null);
+    if (res) setSkills(res.items);
+  }, []);
+
   const refreshAll = useCallback(async () => {
     try {
-      const [h, pList, mList, oList, jList, qStat, pOv] = await Promise.all([
+      const [h, pList, mList, oList, jList, qStat, pOv, skRes] = await Promise.all([
         api.getHealth(),
         api.listProjects(),
         api.listMedia(),
@@ -83,6 +150,7 @@ export function StudioShell() {
         api.listJobs(),
         api.getQueueStatus(),
         api.listProviders().catch(() => null),
+        api.listSkills().catch(() => null),
       ]);
       setHealth(h);
       setProjects(pList);
@@ -91,6 +159,7 @@ export function StudioShell() {
       setJobs(jList);
       setQueueStatus(qStat);
       if (pOv) setProvidersOverview(pOv);
+      if (skRes) setSkills(skRes.items);
       setConnError(null);
       setDetailRefreshNonce((n) => n + 1);
     } catch (err) {
@@ -168,9 +237,11 @@ export function StudioShell() {
     setActiveProjectStep(step);
   };
 
-  const leaveProjectWorkbench = (targetCategory: TopCategory = "home") => {
+  const openModalityStudio = (tab: ModalityTab, presetModel?: string) => {
     setActiveProjectId(null);
-    setTopCategory(targetCategory);
+    setStudioTab(tab);
+    setStudioPresetModel(presetModel);
+    setNavId("studio");
   };
 
   const activeProject = activeProjectId ? projects.find((p) => p.id === activeProjectId) || null : null;
@@ -189,95 +260,199 @@ export function StudioShell() {
           allProjects={projects}
           media={media}
           orders={orders}
+          skills={skills}
+          mountedSkillIds={mountedSkillIds}
           initialStep={activeProjectStep}
           detailRefreshNonce={detailRefreshNonce}
-          onBackHome={() => leaveProjectWorkbench("home")}
+          onBackHome={() => {
+            setActiveProjectId(null);
+            setNavId("home");
+          }}
           onSwitchProject={(pid) => setActiveProjectId(pid)}
           onOpenNewBibleModal={(pid) => setNewBibleProjectId(pid)}
           onOpenNewOrderModal={() => setNewOrderOpen(true)}
           onOpenAddCostModal={(projectId, stage) => setAddCostTarget({ projectId, stage })}
           onOpenRaiseBudgetModal={(proj) => setRaiseBudgetProject(proj)}
           onOpenFileDrawer={() => setFileDrawerOpen(true)}
+          onOpenDirector3D={() => {
+            setActiveProjectId(null);
+            setNavId("director3d");
+          }}
+          onOpenSkillHub={() => {
+            setActiveProjectId(null);
+            setNavId("skills");
+          }}
           onNavigateMedia={() => {
             setActiveProjectId(null);
-            setTopCategory("assets");
+            setNavId("assets");
             setAssetsSubTab("media");
           }}
           onNavigateOrders={() => {
             setActiveProjectId(null);
-            setTopCategory("business");
+            setNavId("business");
             setBusinessSubTab("orders");
           }}
           onNavigateJobs={() => {
             setActiveProjectId(null);
-            setTopCategory("business");
+            setNavId("business");
             setBusinessSubTab("jobs");
           }}
           onRefreshAll={refreshAll}
           onNotify={notify}
         />
       ) : (
-        /* Layer 1：无左侧栏的极致开阔顶栏工作台 */
-        <>
-          <header className="lox-topbar sticky top-0 z-30 h-[58px]">
-            <div className="mx-auto flex h-full max-w-[1400px] items-center justify-between gap-2 px-3 sm:gap-4 sm:px-5 lg:px-10">
-              {/* 左：LOX 级三柱电影徽标 */}
+        /* Layer 1：72px 超窄暗黑左侧图标轨 + 50px 轻薄顶栏 + 电影厂级沉浸主舞台 */
+        <div className="flex flex-1">
+          {/* 左侧 72px 超窄暗黑图标轨（桌面常驻，释放 >94% 水平视觉空间） */}
+          <aside
+            aria-label="主功能图标轨"
+            className="cinema-left-rail sticky top-0 z-40 hidden h-[calc(100vh-30px)] w-[72px] shrink-0 flex-col items-center justify-between py-3 md:flex"
+          >
+            <div className="flex w-full flex-col items-center gap-1.5">
+              {/* 顶部暖金三柱品牌徽标 */}
               <button
                 type="button"
-                onClick={() => setTopCategory("home")}
-                className="flex shrink-0 items-center gap-2 text-left"
+                onClick={() => setNavId("home")}
+                title="AIVS 2.0 电影制片工作台"
+                className="mb-2 grid h-10 w-10 place-items-center rounded-xl border border-[var(--accent-border)]/50 bg-[var(--accent-surface)] shadow-[0_0_24px_rgba(242,201,76,0.18)] transition-transform hover:scale-105"
               >
                 <BrandMark className="h-5 w-5" />
-                <span className="text-[15px] font-bold tracking-[0.06em] text-[var(--text-primary)] sm:text-[16px]">
-                  AIVS
-                </span>
-                <span className="hidden text-[14px] font-medium tracking-[0.12em] text-[var(--text-muted)] sm:inline">
-                  STUDIO
-                </span>
               </button>
 
-              {/* 中：清晰四大顶层大类导航（大类下子目归于对应大类页内分段切换） */}
-              <nav aria-label="顶层大类导航" className="flex min-w-0 items-center gap-0.5 sm:gap-2">
-                {[
-                  { id: "home" as TopCategory, label: "工作台", shortLabel: "工作台" },
-                  { id: "projects" as TopCategory, label: "项目库", shortLabel: "项目" },
-                  { id: "assets" as TopCategory, label: "资产与存储", shortLabel: "资产" },
-                  { id: "business" as TopCategory, label: "商业与算力", shortLabel: "商业" },
-                ].map((nav) => {
-                  const active = topCategory === nav.id;
-                  return (
+              {RAIL_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = navId === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => setNavId(item.id)}
+                    className={`group relative flex w-[58px] flex-col items-center justify-center gap-1 rounded-xl py-2 transition-all ${
+                      active
+                        ? "bg-[var(--accent-surface)] text-[var(--accent-bright)]"
+                        : "text-[var(--text-muted)] hover:bg-white/[0.05] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {active && (
+                      <span className="absolute -left-[7px] top-2.5 bottom-2.5 w-[2.5px] rounded-r-full bg-[var(--accent)]" />
+                    )}
+                    <Icon className={`h-[18px] w-[18px] ${active ? "text-[var(--accent)]" : ""}`} />
+                    <span className="text-[10.5px] font-medium leading-none">{item.label}</span>
+
+                    {item.badge && (
+                      <span className="absolute right-0.5 top-0.5 rounded bg-[var(--accent)] px-1 py-[1px] text-[8.5px] font-extrabold leading-none text-[var(--accent-ink)]">
+                        {item.badge}
+                      </span>
+                    )}
+                    {item.id === "skills" && mountedSkillIds.length > 0 && (
+                      <span className="tabular absolute right-1 top-1 grid h-3.5 min-w-[14px] place-items-center rounded-full bg-[var(--accent)] px-1 text-[9px] font-bold text-[var(--accent-ink)]">
+                        {mountedSkillIds.length}
+                      </span>
+                    )}
+                    {item.id === "business" && activeJobsCount > 0 && (
+                      <span className="tabular absolute right-1 top-1 grid h-3.5 min-w-[14px] place-items-center rounded-full bg-[var(--ok)] px-1 text-[9px] font-bold text-[#052016]">
+                        {activeJobsCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* 轨底：快捷文件抽屉入口 */}
+            <button
+              type="button"
+              onClick={() => setFileDrawerOpen(true)}
+              title="快捷存 / 调本地文件"
+              className="flex w-[58px] flex-col items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-2 text-[var(--text-muted)] transition-colors hover:border-[var(--accent-border)] hover:text-[var(--accent-bright)]"
+            >
+              <FolderOpen className="h-4 w-4 text-[var(--accent)]" />
+              <span className="text-[10px]">文件</span>
+            </button>
+          </aside>
+
+          {/* 右侧主内容区（含轻薄 50px 顶栏） */}
+          <div className="flex min-w-0 flex-1 flex-col">
+            <header className="lox-topbar sticky top-0 z-30 flex h-[50px] items-center justify-between gap-2 px-4 lg:px-6">
+              <div className="flex min-w-0 items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setNavId("home")}
+                  className="flex shrink-0 items-center gap-2 text-left"
+                >
+                  <BrandMark className="h-4 w-4 md:hidden" />
+                  <span className="text-[14.5px] font-bold tracking-[0.08em] text-[var(--text-primary)]">
+                    AIVS
+                  </span>
+                  <span className="hidden text-[12px] font-medium tracking-[0.16em] text-[var(--text-muted)] sm:inline">
+                    STUDIO 2.0
+                  </span>
+                </button>
+
+                {/* 快捷直达胶囊（类似参考站顶栏热门推荐微入口） */}
+                <div className="hidden items-center gap-1 border-l border-white/10 pl-3 lg:flex">
+                  <button
+                    type="button"
+                    onClick={() => openModalityStudio("video")}
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] transition-colors ${
+                      navId === "studio"
+                        ? "bg-white/12 text-[var(--text-primary)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <Wand2 className="h-3 w-3 text-[var(--accent)]" />
+                    单模态悬浮工坊
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNavId("director3d")}
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] transition-colors ${
+                      navId === "director3d"
+                        ? "bg-[var(--accent-surface)] text-[var(--accent-bright)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <Box className="h-3 w-3 text-[var(--accent)]" />
+                    3D 白模导演台
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNavId("models")}
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[12px] transition-colors ${
+                      navId === "models"
+                        ? "bg-white/12 text-[var(--text-primary)]"
+                        : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    聚合模型路由
+                  </button>
+                </div>
+
+                {/* 移动端紧凑横向菜单 */}
+                <div className="flex items-center gap-1 overflow-x-auto md:hidden">
+                  {RAIL_ITEMS.slice(0, 5).map((it) => (
                     <button
-                      key={nav.id}
+                      key={it.id}
                       type="button"
-                      aria-current={active ? "page" : undefined}
-                      onClick={() => setTopCategory(nav.id)}
-                      className={`relative whitespace-nowrap rounded-lg px-2 py-1.5 text-[12.5px] font-medium transition-colors sm:px-3 sm:text-[14px] ${
-                        active
-                          ? "text-[var(--text-primary)]"
-                          : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+                      onClick={() => setNavId(it.id)}
+                      className={`whitespace-nowrap rounded-md px-2 py-1 text-[11.5px] ${
+                        navId === it.id
+                          ? "bg-[var(--accent-surface)] font-semibold text-[var(--accent-bright)]"
+                          : "text-[var(--text-muted)]"
                       }`}
                     >
-                      <span className="sm:hidden">{nav.shortLabel}</span>
-                      <span className="hidden sm:inline">{nav.label}</span>
-                      {nav.id === "business" && activeJobsCount > 0 && (
-                        <span className="tabular ml-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[11px] font-bold text-[var(--accent-ink)]">
-                          {activeJobsCount}
-                        </span>
-                      )}
-                      {active && (
-                        <span className="absolute inset-x-2 -bottom-[13px] h-[2px] rounded-full bg-[var(--accent)] sm:inset-x-3" />
-                      )}
+                      {it.shortLabel}
                     </button>
-                  );
-                })}
-              </nav>
+                  ))}
+                </div>
+              </div>
 
-              {/* 右：快捷存/调文件 + 实心电影暖金主按钮 */}
               <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setFileDrawerOpen(true)}
-                  className="hidden items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-border)] hover:text-[var(--text-primary)] md:inline-flex"
+                  className="hidden items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1 text-[12.5px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-border)] hover:text-[var(--text-primary)] sm:inline-flex"
                 >
                   <FolderOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
                   存 / 调文件
@@ -285,170 +460,83 @@ export function StudioShell() {
                 <button
                   type="button"
                   onClick={() => setNewProjectBp("product_ad")}
-                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1.5 text-[12.5px] font-semibold text-[var(--accent-ink)] transition-colors hover:bg-[var(--accent-bright)] sm:gap-1.5 sm:px-3.5 sm:text-[13px]"
+                  className="inline-flex items-center gap-1 rounded-full bg-[var(--accent)] px-3.5 py-1 text-[12.5px] font-semibold text-[var(--accent-ink)] transition-colors hover:bg-[var(--accent-bright)]"
                 >
-                  <Plus className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                  <span>新建</span>
-                  <span className="hidden sm:inline">项目</span>
+                  <Plus className="h-3.5 w-3.5" />
+                  新建项目
                 </button>
               </div>
-            </div>
-          </header>
+            </header>
 
-          <div className="flex-1">
-            {connError ? (
-              <div className="mx-auto max-w-[720px] px-6 py-16">
-                <div className="rounded-2xl border border-[rgba(248,113,113,0.4)] bg-[var(--danger-surface)] p-6">
-                  <h2 className="text-[18px] font-semibold text-[var(--danger)]">本地制片引擎连接失败</h2>
-                  <p className="mt-1.5 text-[14px] text-[#fecaca]">{connError}</p>
-                  <button
-                    type="button"
-                    onClick={() => void refreshAll()}
-                    className="mt-4 rounded-lg bg-[var(--accent)] px-4 py-2 text-[14px] font-semibold text-[var(--accent-ink)]"
-                  >
-                    重新连接
-                  </button>
+            <main className="flex-1">
+              {connError ? (
+                <div className="mx-auto max-w-[720px] px-6 py-16">
+                  <div className="rounded-2xl border border-[rgba(248,113,113,0.4)] bg-[var(--danger-surface)] p-6">
+                    <h2 className="text-[18px] font-semibold text-[var(--danger)]">本地制片引擎连接失败</h2>
+                    <p className="mt-1.5 text-[14px] text-[#fecaca]">{connError}</p>
+                    <button
+                      type="button"
+                      onClick={() => void refreshAll()}
+                      className="mt-4 rounded-lg bg-[var(--accent)] px-4 py-2 text-[14px] font-semibold text-[var(--accent-ink)]"
+                    >
+                      重新连接
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ) : loading ? (
-              <div className="py-24 text-center text-[14px] text-[var(--text-muted)]">正在载入 AIVS 2.0 制片引擎...</div>
-            ) : (
-              <>
-                {topCategory === "home" && (
-                  <StudioHomeView
-                    projects={projects}
-                    onCreateProjectWithBlueprint={(bp) => setNewProjectBp(bp)}
-                    onOpenProjectAtStep={(pid, step) => enterProjectWorkbench(pid, step)}
-                    onOpenFileDrawer={() => setFileDrawerOpen(true)}
-                    onViewAllProjects={() => setTopCategory("projects")}
-                  />
-                )}
-
-                {topCategory === "projects" && (
-                  <div className="mx-auto max-w-[1280px] px-5 py-8 lg:px-10">
-                    <ProjectsView
+              ) : loading ? (
+                <div className="py-24 text-center text-[14px] text-[var(--text-muted)]">
+                  正在载入 AIVS 2.0 商业制片操作系统...
+                </div>
+              ) : (
+                <>
+                  {navId === "home" && (
+                    <StudioHomeView
                       projects={projects}
-                      media={media}
-                      selectedProjectId={null}
-                      onSelectProject={(pid) => {
-                        if (pid) enterProjectWorkbench(pid, "step1");
-                      }}
-                      onOpenNewProjectModal={(bp) => setNewProjectBp(bp || "product_ad")}
-                      onOpenNewBibleModal={(pid) => setNewBibleProjectId(pid)}
-                      onOpenAddCostModal={(projectId, stage) => setAddCostTarget({ projectId, stage })}
-                      onOpenRaiseBudgetModal={(proj) => setRaiseBudgetProject(proj)}
+                      providersOverview={providersOverview}
+                      skills={skills}
+                      mountedSkillIds={mountedSkillIds}
+                      onToggleMountSkill={toggleMountSkill}
+                      onCreateProjectWithBlueprint={(bp) => setNewProjectBp(bp)}
+                      onOpenProjectAtStep={(pid, step) => enterProjectWorkbench(pid, step)}
+                      onOpenFileDrawer={() => setFileDrawerOpen(true)}
+                      onViewAllProjects={() => setNavId("projects")}
+                      onOpenModalityStudio={openModalityStudio}
+                      onOpenDirector3D={() => setNavId("director3d")}
+                      onOpenModelsHub={() => setNavId("models")}
+                      onOpenSkillHub={() => setNavId("skills")}
+                    />
+                  )}
+
+                  {navId === "studio" && (
+                    <ModalityStudioView
+                      initialTab={studioTab}
+                      initialModel={studioPresetModel}
+                      projects={projects}
+                      providersOverview={providersOverview}
+                      skills={skills}
+                      mountedSkillIds={mountedSkillIds}
+                      onToggleMountSkill={toggleMountSkill}
+                      onOpenFileDrawer={() => setFileDrawerOpen(true)}
+                      onOpenDirector3D={() => setNavId("director3d")}
+                      onOpenModelsHub={() => setNavId("models")}
+                      onOpenSkillHub={() => setNavId("skills")}
                       onRefreshAll={refreshAll}
                       onNotify={notify}
-                      onNavigateMedia={() => {
-                        setTopCategory("assets");
-                        setAssetsSubTab("media");
-                      }}
-                      onNavigateJobs={() => {
-                        setTopCategory("business");
-                        setBusinessSubTab("jobs");
-                      }}
-                      detailRefreshNonce={detailRefreshNonce}
                     />
-                  </div>
-                )}
+                  )}
 
-                {topCategory === "assets" && (
-                  <div className="mx-auto max-w-[1280px] space-y-6 px-5 py-8 lg:px-10">
-                    {/* 资产与存储大类内子目分段栏 */}
-                    <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1">
-                      <button
-                        type="button"
-                        onClick={() => setAssetsSubTab("media")}
-                        className={`rounded-md px-3.5 py-1.5 text-[13.5px] font-medium transition-colors ${
-                          assetsSubTab === "media"
-                            ? "bg-[var(--accent-surface)] text-[var(--accent-bright)]"
-                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                        }`}
-                      >
-                        本地素材库与 Range 206 播放（{media.length}）
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setAssetsSubTab("bible")}
-                        className={`rounded-md px-3.5 py-1.5 text-[13.5px] font-medium transition-colors ${
-                          assetsSubTab === "bible"
-                            ? "bg-[var(--accent-surface)] text-[var(--accent-bright)]"
-                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                        }`}
-                      >
-                        视觉与品牌圣经总库
-                      </button>
-                    </div>
+                  {navId === "director3d" && (
+                    <Director3DView
+                      onSendToVideoStudio={(directorPrompt) => {
+                        notify(`已携带 3D 白模锁镜指令进入视频工坊：${directorPrompt.slice(0, 32)}...`, "ok");
+                        openModalityStudio("video", "seedance-2.5");
+                      }}
+                      onNotify={notify}
+                    />
+                  )}
 
-                    {assetsSubTab === "media" ? (
-                      <MediaCenterView
-                        media={media}
-                        onRefreshAll={refreshAll}
-                        onNotify={notify}
-                        onNavigateJobs={() => {
-                          setTopCategory("business");
-                          setBusinessSubTab("jobs");
-                        }}
-                      />
-                    ) : (
-                      <BibleHubView
-                        projects={projects}
-                        onOpenProject={(pid) => enterProjectWorkbench(pid, "step2")}
-                      />
-                    )}
-                  </div>
-                )}
-
-                {topCategory === "business" && (
-                  <div className="mx-auto max-w-[1280px] space-y-6 px-5 py-8 lg:px-10">
-                    {/* 商业与算力大类内子目分段栏 */}
-                    <div className="inline-flex flex-wrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1">
-                      {[
-                        { id: "orders" as const, label: `商业订单与毛利（${orders.length}）` },
-                        { id: "jobs" as const, label: `异步任务与 4080 队列（${jobs.length}）` },
-                        { id: "models" as const, label: "模型路由与硬件体检" },
-                      ].map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => setBusinessSubTab(t.id)}
-                          className={`rounded-md px-3.5 py-1.5 text-[13.5px] font-medium transition-colors ${
-                            businessSubTab === t.id
-                              ? "bg-[var(--accent-surface)] text-[var(--accent-bright)]"
-                              : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                          }`}
-                        >
-                          {t.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    {businessSubTab === "orders" && (
-                      <OrdersView
-                        orders={orders}
-                        projects={projects}
-                        onOpenNewOrderModal={() => {
-                          if (projects.length === 0) {
-                            notify("请先创建至少一个制片项目再建商业订单", "error");
-                            return;
-                          }
-                          setNewOrderOpen(true);
-                        }}
-                        onOpenProject={(pid) => enterProjectWorkbench(pid, "step1")}
-                        onRefreshAll={refreshAll}
-                        onNotify={notify}
-                      />
-                    )}
-                    {businessSubTab === "jobs" && (
-                      <JobsMonitorView
-                        jobs={jobs}
-                        queueStatus={queueStatus}
-                        sseConnected={sseConnected}
-                        onRefreshJobs={refreshJobs}
-                        onNotify={notify}
-                      />
-                    )}
-                    {businessSubTab === "models" && (
+                  {navId === "models" && (
+                    <div className="mx-auto max-w-[1320px] px-5 py-8 lg:px-10">
                       <ModelsSystemView
                         health={health}
                         projects={projects}
@@ -456,22 +544,155 @@ export function StudioShell() {
                         onRefreshAll={refreshAll}
                         onNotify={notify}
                       />
-                    )}
-                  </div>
-                )}
-              </>
-            )}
+                    </div>
+                  )}
+
+                  {navId === "skills" && (
+                    <SkillHubView
+                      skills={skills}
+                      mountedSkillIds={mountedSkillIds}
+                      onToggleMountSkill={toggleMountSkill}
+                      onRefreshSkills={refreshSkills}
+                      onNotify={notify}
+                    />
+                  )}
+
+                  {navId === "projects" && (
+                    <div className="mx-auto max-w-[1320px] px-5 py-8 lg:px-10">
+                      <ProjectsView
+                        projects={projects}
+                        media={media}
+                        selectedProjectId={null}
+                        onSelectProject={(pid) => {
+                          if (pid) enterProjectWorkbench(pid, "step1");
+                        }}
+                        onOpenNewProjectModal={(bp) => setNewProjectBp(bp || "product_ad")}
+                        onOpenNewBibleModal={(pid) => setNewBibleProjectId(pid)}
+                        onOpenAddCostModal={(projectId, stage) => setAddCostTarget({ projectId, stage })}
+                        onOpenRaiseBudgetModal={(proj) => setRaiseBudgetProject(proj)}
+                        onRefreshAll={refreshAll}
+                        onNotify={notify}
+                        onNavigateMedia={() => {
+                          setNavId("assets");
+                          setAssetsSubTab("media");
+                        }}
+                        onNavigateJobs={() => {
+                          setNavId("business");
+                          setBusinessSubTab("jobs");
+                        }}
+                        detailRefreshNonce={detailRefreshNonce}
+                      />
+                    </div>
+                  )}
+
+                  {navId === "assets" && (
+                    <div className="mx-auto max-w-[1320px] space-y-6 px-5 py-8 lg:px-10">
+                      <div className="inline-flex rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1">
+                        <button
+                          type="button"
+                          onClick={() => setAssetsSubTab("media")}
+                          className={`rounded-full px-4 py-1.5 text-[13px] font-medium transition-colors ${
+                            assetsSubTab === "media"
+                              ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                              : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          本地素材库与 Range 206 播放（{media.length}）
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAssetsSubTab("bible")}
+                          className={`rounded-full px-4 py-1.5 text-[13px] font-medium transition-colors ${
+                            assetsSubTab === "bible"
+                              ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                              : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          视觉与品牌圣经总库
+                        </button>
+                      </div>
+
+                      {assetsSubTab === "media" ? (
+                        <MediaCenterView
+                          media={media}
+                          onRefreshAll={refreshAll}
+                          onNotify={notify}
+                          onNavigateJobs={() => {
+                            setNavId("business");
+                            setBusinessSubTab("jobs");
+                          }}
+                        />
+                      ) : (
+                        <BibleHubView
+                          projects={projects}
+                          onOpenProject={(pid) => enterProjectWorkbench(pid, "step2")}
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {navId === "business" && (
+                    <div className="mx-auto max-w-[1320px] space-y-6 px-5 py-8 lg:px-10">
+                      <div className="inline-flex flex-wrap rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1">
+                        {[
+                          { id: "orders" as const, label: `商业订单与毛利（${orders.length}）` },
+                          { id: "jobs" as const, label: `异步任务与 4080 队列（${jobs.length}）` },
+                        ].map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => setBusinessSubTab(t.id)}
+                            className={`rounded-full px-4 py-1.5 text-[13px] font-medium transition-colors ${
+                              businessSubTab === t.id
+                                ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                                : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                            }`}
+                          >
+                            {t.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {businessSubTab === "orders" ? (
+                        <OrdersView
+                          orders={orders}
+                          projects={projects}
+                          onOpenNewOrderModal={() => {
+                            if (projects.length === 0) {
+                              notify("请先创建至少一个制片项目再建商业订单", "error");
+                              return;
+                            }
+                            setNewOrderOpen(true);
+                          }}
+                          onOpenProject={(pid) => enterProjectWorkbench(pid, "step1")}
+                          onRefreshAll={refreshAll}
+                          onNotify={notify}
+                        />
+                      ) : (
+                        <JobsMonitorView
+                          jobs={jobs}
+                          queueStatus={queueStatus}
+                          sseConnected={sseConnected}
+                          onRefreshJobs={refreshJobs}
+                          onNotify={notify}
+                        />
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+            </main>
           </div>
-        </>
+        </div>
       )}
 
-      {/* LOX 同款全局极细 30px 底部状态条（不占主画面一像素，时刻掌握 4080 与预算） */}
-      <footer className="sticky bottom-0 z-20 flex h-[30px] items-center justify-between gap-2 overflow-hidden border-t border-[var(--border-subtle)] bg-[#090a0c]/95 px-3 text-[11.5px] text-[var(--text-muted)] backdrop-blur-sm sm:px-4 sm:text-[12px]">
+      {/* 全局极细 30px 底部硬件与账本状态条 */}
+      <footer className="sticky bottom-0 z-30 flex h-[30px] items-center justify-between gap-2 overflow-hidden border-t border-[var(--border-subtle)] bg-[#090a0c]/95 px-3 text-[11.5px] text-[var(--text-muted)] backdrop-blur-sm sm:px-4 sm:text-[12px]">
         <button
           type="button"
           onClick={() => {
             setActiveProjectId(null);
-            setTopCategory("business");
+            setNavId("business");
             setBusinessSubTab("jobs");
           }}
           className="inline-flex min-w-0 items-center gap-1.5 transition-colors hover:text-[var(--text-primary)] sm:gap-2"
@@ -492,14 +713,14 @@ export function StudioShell() {
 
         <div className="hidden items-center gap-2 whitespace-nowrap md:flex">
           <Activity className="h-3 w-3 text-[var(--ok)]" />
-          <span>SQLite WAL · {health?.database.domain_table_count ?? 11} 表 · FFmpeg 9.1</span>
+          <span>SQLite WAL · {health?.database.domain_table_count ?? 11} 表 · FFmpeg 9.1 · WebGL 3D</span>
         </div>
 
         <button
           type="button"
           onClick={() => {
             setActiveProjectId(null);
-            setTopCategory("business");
+            setNavId("business");
             setBusinessSubTab("orders");
           }}
           className="tabular inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap transition-colors hover:text-[var(--text-primary)] sm:gap-2"
@@ -521,7 +742,7 @@ export function StudioShell() {
         onRefreshAll={refreshAll}
         onOpenFullMediaCenter={() => {
           setActiveProjectId(null);
-          setTopCategory("assets");
+          setNavId("assets");
           setAssetsSubTab("media");
         }}
         onNotify={notify}

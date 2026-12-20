@@ -229,6 +229,7 @@ export interface JobSseEvent {
 }
 
 export type ProviderSlot = "llm" | "vision" | "image" | "video" | "tts" | "music_sfx";
+export type RoutingStrategy = "local_first" | "stable" | "price" | "speed" | "quality";
 
 export interface ProviderPreset {
   provider: string;
@@ -249,6 +250,9 @@ export interface ProviderSlotInfo {
   is_mock: boolean;
   is_overridden: boolean;
   notes: string;
+  routing_strategy: RoutingStrategy;
+  routing_strategy_label: string;
+  available_strategies: Array<{ id: RoutingStrategy; label: string }>;
   pricing: {
     unit_name: string;
     input_cny_per_1k: number;
@@ -283,4 +287,37 @@ export interface ProviderSandboxProbeResponse {
   output: Record<string, unknown>;
   ledger_entries: CostLedgerItem[];
   budget: BudgetSnapshot;
+}
+
+export interface ProviderEstimateResponse {
+  slot: ProviderSlot;
+  provider: string;
+  model_name: string;
+  routing_strategy: RoutingStrategy;
+  estimated_cny: number;
+  max_cny: number;
+  is_local_free: boolean;
+  unit_breakdown: string;
+  strategy_note: string;
+}
+
+export type SkillScope = "video" | "image" | "audio" | "director" | "script" | "compliance";
+
+export interface SkillRecipeItem {
+  id: string;
+  name: string;
+  summary: string;
+  scope: SkillScope;
+  category: string;
+  recommended_model: string;
+  body_markdown: string;
+  tags: string[];
+  builtin: boolean;
+  usage_count: number;
+  created_at: string;
+}
+
+export interface SkillsListResponse {
+  total: number;
+  items: SkillRecipeItem[];
 }

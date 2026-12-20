@@ -17,6 +17,7 @@ from app.deps import (
 from app.models.domain import Project
 from app.providers.base import ProviderSlot
 from app.providers.billing import BillableProviderGateway
+from app.providers.pricing import estimate_modality_cost_cny
 from app.providers.registry import ProviderRegistry
 from app.schemas.domain import BudgetSnapshotRead, CostLedgerRead
 
@@ -31,6 +32,17 @@ class ProviderSlotUpdate(BaseModel):
     clear_api_key: bool = False
     enabled: bool | None = None
     notes: str | None = Field(default=None, max_length=300)
+    routing_strategy: Literal["local_first", "stable", "price", "speed", "quality"] | None = None
+
+
+class ProviderEstimateRequest(BaseModel):
+    slot: Literal["llm", "vision", "image", "video", "tts", "music_sfx"] = "video"
+    model_name: str | None = Field(default=None, max_length=120)
+    routing_strategy: Literal["local_first", "stable", "price", "speed", "quality"] | None = None
+    quantity: int = Field(default=1, ge=1, le=50)
+    duration_s: float = Field(default=5.0, ge=1.0, le=120.0)
+    resolution: str = Field(default="720p", max_length=30)
+    text_chars: int = Field(default=180, ge=1, le=20000)
 
 
 class SandboxProbeRequest(BaseModel):
@@ -75,7 +87,33 @@ def update_provider_slot(
         clear_api_key=payload.clear_api_key,
         enabled=payload.enabled,
         notes=payload.notes,
+        routing_strategy=payload.routing_strategy,
     )
+
+
+@router.post("/estimate", summary="单模态悬浮胶囊实时单次预估报价（CNY Decimal 精度）")
+def estimate_provider_cost(
+    payload: ProviderEstimateRequest,
+    registry: ProviderRegistry = Depends(get_provider_registry),
+) -> dict[str, Any]:
+    cfg = registry.get_slot_config(payload.slot)
+    model = (payload.model_name or cfg.model_name).strip()
+    strategy = payload.routing_strategy or cfg.routing_strategy
+    est = estimate_modality_cost_cny(
+        slot=payload.slot,
+        model_name=model,
+        routing_strategy=strategy,
+        quantity=payload.quantity,
+        duration_s=payload.duration_s,
+        resolution=payload.resolution,
+        text_chars=payload.text_chars,
+    )
+    return {
+        "slot": payload.slot,
+        "provider": cfg.provider,
+        "routing_strategy": strategy,
+        **est,
+    }
 
 
 @router.post("/{slot}/ping", summary="非计费连通性与鉴权健康检测")

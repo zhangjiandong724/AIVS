@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.budget import BudgetReservationRegistry
 from app.core.database import DatabaseManager
 from app.core.job_engine import JobEngine
+from app.core.skills_store import SkillStore
 from app.providers.billing import BillableProviderGateway
 from app.providers.registry import ProviderRegistry
 
@@ -30,6 +31,10 @@ def get_provider_gateway(request: Request) -> BillableProviderGateway:
 
 def get_reservation_registry_dep(request: Request) -> BudgetReservationRegistry:
     return request.app.state.reservation_registry
+
+
+def get_skill_store(request: Request) -> SkillStore:
+    return request.app.state.skill_store
 
 
 def get_db(request: Request) -> Generator[Session, None, None]:

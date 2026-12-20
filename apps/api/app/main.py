@@ -14,9 +14,10 @@ from app.core.config import Settings, get_settings
 from app.core.database import DatabaseManager
 from app.core.errors import DomainError
 from app.core.job_engine import JobEngine
+from app.core.skills_store import SkillStore
 from app.providers.billing import BillableProviderGateway
 from app.providers.registry import ProviderRegistry
-from app.routers import bible, health, jobs, media, orders, projects, providers, series
+from app.routers import bible, health, jobs, media, orders, projects, providers, series, skills
 from app.workers.builtin_handlers import register_builtin_handlers
 
 
@@ -28,6 +29,7 @@ def create_app(settings: Settings | None = None, *, auto_recover_jobs: bool = Tr
     reservation_registry = BudgetReservationRegistry()
     provider_registry = ProviderRegistry(cfg)
     provider_gateway = BillableProviderGateway(provider_registry, reservation_registry=reservation_registry)
+    skill_store = SkillStore(cfg)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -50,6 +52,7 @@ def create_app(settings: Settings | None = None, *, auto_recover_jobs: bool = Tr
     app.state.reservation_registry = reservation_registry
     app.state.provider_registry = provider_registry
     app.state.provider_gateway = provider_gateway
+    app.state.skill_store = skill_store
 
     app.add_middleware(
         CORSMiddleware,
@@ -106,6 +109,7 @@ def create_app(settings: Settings | None = None, *, auto_recover_jobs: bool = Tr
     app.include_router(media.router)
     app.include_router(jobs.router)
     app.include_router(providers.router)
+    app.include_router(skills.router)
 
     return app
 

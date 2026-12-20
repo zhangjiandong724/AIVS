@@ -44,6 +44,15 @@ from app.providers.pricing import get_price_rule
 
 ALL_SLOTS: tuple[ProviderSlot, ...] = ("llm", "vision", "image", "video", "tts", "music_sfx")
 
+ROUTING_STRATEGY_LABELS: dict[str, str] = {
+    "local_first": "本地 4080 零成本优先",
+    "stable": "稳定优先",
+    "price": "价格优先",
+    "speed": "速度优先",
+    "quality": "质量优先",
+}
+VALID_ROUTING_STRATEGIES: tuple[str, ...] = tuple(ROUTING_STRATEGY_LABELS.keys())
+
 
 def mask_secret(secret: str | None) -> str | None:
     if not secret:
@@ -65,12 +74,14 @@ class SlotConfig:
     api_key: str = ""
     enabled: bool = True
     notes: str = ""
+    routing_strategy: str = "local_first"
 
 
-# 常用商业制片预设（供前端一键填入 Base URL 与默认模型）
+# 常用商业制片预设（供前端一键填入 Base URL 与默认模型，全面支持聚合中转网关 + 本地 4080）
 PROVIDER_PRESETS: dict[ProviderSlot, list[dict[str, str]]] = {
     "llm": [
         {"provider": "mock_offline", "label": "离线确定性引擎（零 Key 联调）", "base_url": "", "model_name": "mock-llm-v2"},
+        {"provider": "aggregator_gateway", "label": "多模型聚合网关（Token6688 / OpenRouter / 兼容中转）", "base_url": "https://agentai.token6688.com/v1", "model_name": "deepseek-chat"},
         {"provider": "deepseek", "label": "DeepSeek 官方 API", "base_url": "https://api.deepseek.com/v1", "model_name": "deepseek-chat"},
         {"provider": "gemini", "label": "Google Gemini 原生 REST", "base_url": "https://generativelanguage.googleapis.com/v1beta", "model_name": "gemini-2.5-flash"},
         {"provider": "qwen", "label": "阿里云通义千问 DashScope", "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1", "model_name": "qwen-max"},
@@ -80,25 +91,30 @@ PROVIDER_PRESETS: dict[ProviderSlot, list[dict[str, str]]] = {
     ],
     "vision": [
         {"provider": "mock_offline", "label": "离线 FFprobe 节奏拆解引擎", "base_url": "", "model_name": "mock-vision-v2"},
+        {"provider": "aggregator_gateway", "label": "多模型聚合网关（全模态视频理解中转）", "base_url": "https://agentai.token6688.com/v1", "model_name": "gemini-2.5-flash"},
         {"provider": "gemini", "label": "Google Gemini 2.5 Flash 原生视频理解", "base_url": "https://generativelanguage.googleapis.com/v1beta", "model_name": "gemini-2.5-flash"},
     ],
     "image": [
         {"provider": "mock_offline", "label": "离线 FFmpeg 故事板帧引擎", "base_url": "", "model_name": "mock-image-v2"},
         {"provider": "comfyui_local", "label": "本地 RTX 4080 ComfyUI (¥0 边际费)", "base_url": "http://127.0.0.1:8188", "model_name": "comfyui-flux-fp8"},
+        {"provider": "aggregator_gateway", "label": "多模型聚合网关（Seedream 5.5 / 可灵图 / GT Image）", "base_url": "https://agentai.token6688.com/v1", "model_name": "seedream-5.5"},
         {"provider": "openai_compat", "label": "OpenAI 兼容生图 API", "base_url": "https://api.openai.com/v1", "model_name": "gpt-image-1"},
     ],
     "video": [
         {"provider": "mock_offline", "label": "离线视频工厂仿真驱动", "base_url": "", "model_name": "mock-video-v2"},
-        {"provider": "kling", "label": "可灵 Kling 2.0 Draft (Phase 3)", "base_url": "https://api.klingai.com/v1", "model_name": "kling-2.0-draft"},
-        {"provider": "seedance", "label": "即梦 Seedance Lite (Phase 3)", "base_url": "https://ark.cn-beijing.volces.com/api/v3", "model_name": "seedance-1.0-lite"},
+        {"provider": "aggregator_gateway", "label": "多模型聚合网关（Seedance 2.5 / 可灵 4.5 / Happy Wan）", "base_url": "https://agentai.token6688.com/v1", "model_name": "seedance-2.5"},
+        {"provider": "kling", "label": "可灵 Kling 4.5 / 2.0 (Phase 3)", "base_url": "https://api.klingai.com/v1", "model_name": "kling-4.5-preview"},
+        {"provider": "seedance", "label": "即梦 Seedance 2.5 / Lite (Phase 3)", "base_url": "https://ark.cn-beijing.volces.com/api/v3", "model_name": "seedance-2.5"},
         {"provider": "veo", "label": "Google Veo 3 Fast (Phase 3)", "base_url": "https://generativelanguage.googleapis.com/v1beta", "model_name": "veo-3-fast"},
     ],
     "tts": [
         {"provider": "mock_offline", "label": "离线 24kHz 精准时长语音引擎", "base_url": "", "model_name": "mock-tts-v2"},
+        {"provider": "aggregator_gateway", "label": "多模型聚合网关（海螺克隆 2.8 / 豆包配音 3.0）", "base_url": "https://agentai.token6688.com/v1", "model_name": "hailuo-voice-2.8"},
         {"provider": "openai_compat", "label": "OpenAI 兼容 /audio/speech", "base_url": "https://api.openai.com/v1", "model_name": "tts-1"},
     ],
     "music_sfx": [
         {"provider": "mock_offline", "label": "离线 SFX/BGM 音频合成引擎", "base_url": "", "model_name": "mock-sfx-v2"},
+        {"provider": "aggregator_gateway", "label": "多模型聚合网关（Suno v6 歌曲 / 音效）", "base_url": "https://agentai.token6688.com/v1", "model_name": "suno-v6"},
         {"provider": "elevenlabs", "label": "ElevenLabs Sound Effects (Phase 4)", "base_url": "https://api.elevenlabs.io/v1", "model_name": "elevenlabs-sfx"},
     ],
 }
@@ -148,6 +164,9 @@ class ProviderRegistry:
             if not isinstance(item, dict):
                 continue
             cur = self._configs[slot]
+            strat = str(item.get("routing_strategy") or cur.routing_strategy).strip()
+            if strat not in ROUTING_STRATEGY_LABELS:
+                strat = cur.routing_strategy
             self._configs[slot] = SlotConfig(
                 slot=slot,
                 provider=str(item.get("provider") or cur.provider).strip(),
@@ -156,6 +175,7 @@ class ProviderRegistry:
                 api_key=str(item.get("api_key") or "").strip(),
                 enabled=bool(item.get("enabled", True)),
                 notes=str(item.get("notes") or cur.notes),
+                routing_strategy=strat,
             )
 
     def _apply_env_overrides(self) -> None:
@@ -202,6 +222,7 @@ class ProviderRegistry:
         clear_api_key: bool = False,
         enabled: bool | None = None,
         notes: str | None = None,
+        routing_strategy: str | None = None,
     ) -> dict[str, Any]:
         with self._lock:
             cur = self._configs[slot]
@@ -219,6 +240,11 @@ class ProviderRegistry:
                 cur.enabled = enabled
             if notes is not None:
                 cur.notes = notes.strip()
+            if routing_strategy is not None:
+                rs = routing_strategy.strip()
+                if rs not in ROUTING_STRATEGY_LABELS:
+                    raise ProviderConfigError(slot, cur.provider, f"不支持的渠道策略：{rs}")
+                cur.routing_strategy = rs
 
             # 热切换时清除该槽位的测试覆写并持久化
             self._overrides.pop(slot, None)
@@ -265,13 +291,14 @@ class ProviderRegistry:
                     base_url=cfg.base_url or "https://api.anthropic.com/v1",
                     timeout_sec=timeout,
                 )
-            if p in ("openai_compat", "deepseek", "qwen", "volcengine_ark", "openai", "openrouter", "ollama"):
+            if p in ("openai_compat", "aggregator_gateway", "deepseek", "qwen", "volcengine_ark", "openai", "openrouter", "ollama"):
                 default_urls = {
                     "deepseek": "https://api.deepseek.com/v1",
                     "qwen": "https://dashscope.aliyuncs.com/compatible-mode/v1",
                     "volcengine_ark": "https://ark.cn-beijing.volces.com/api/v3",
                     "openai": "https://api.openai.com/v1",
                     "openai_compat": "https://api.openai.com/v1",
+                    "aggregator_gateway": "https://agentai.token6688.com/v1",
                     "openrouter": "https://openrouter.ai/api/v1",
                     "ollama": "http://127.0.0.1:11434/v1",
                 }
@@ -287,7 +314,7 @@ class ProviderRegistry:
         if slot == "vision":
             if p == "mock_offline":
                 return MockVisionAdapter(model_name=cfg.model_name or "mock-vision-v2")
-            if p == "gemini":
+            if p in ("gemini", "aggregator_gateway"):
                 return GeminiVisionAdapter(
                     api_key=cfg.api_key,
                     model_name=cfg.model_name or "gemini-2.5-flash",
@@ -304,7 +331,7 @@ class ProviderRegistry:
                     base_url=cfg.base_url or self._settings.comfyui_base_url,
                     model_name=cfg.model_name or "comfyui-flux-fp8",
                 )
-            if p in ("openai_compat", "openai"):
+            if p in ("openai_compat", "openai", "aggregator_gateway"):
                 return OpenAICompatImageAdapter(
                     base_url=cfg.base_url or "https://api.openai.com/v1",
                     api_key=cfg.api_key,
@@ -326,7 +353,7 @@ class ProviderRegistry:
         if slot == "tts":
             if p == "mock_offline":
                 return MockAudioTTSAdapter(model_name=cfg.model_name or "mock-tts-v2")
-            if p in ("openai_compat", "openai"):
+            if p in ("openai_compat", "openai", "aggregator_gateway"):
                 return OpenAICompatTTSAdapter(
                     base_url=cfg.base_url or "https://api.openai.com/v1",
                     api_key=cfg.api_key,
@@ -383,6 +410,11 @@ class ProviderRegistry:
             "is_mock": is_mock,
             "is_overridden": is_overridden,
             "notes": cfg.notes,
+            "routing_strategy": cfg.routing_strategy,
+            "routing_strategy_label": ROUTING_STRATEGY_LABELS.get(cfg.routing_strategy, "稳定优先"),
+            "available_strategies": [
+                {"id": k, "label": v} for k, v in ROUTING_STRATEGY_LABELS.items()
+            ],
             "pricing": {
                 "unit_name": rule.unit_name,
                 "input_cny_per_1k": float(rule.input_cny_per_1k),
