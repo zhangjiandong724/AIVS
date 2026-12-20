@@ -12,9 +12,11 @@ import type {
   JobItem,
   JobQueueStatus,
   LicenseStatus,
+  LintPreviewResponse,
   MediaFileItem,
   MediaKind,
   OrderStatus,
+  PlanVersionItem,
   ProjectItem,
   ProjectStage,
   ProviderEstimateResponse,
@@ -27,9 +29,13 @@ import type {
   ReferenceAnalysisRecord,
   RoutingStrategy,
   SeriesItem,
+  ShootabilityLintReport,
+  ShotItem,
+  ShotSpecInputItem,
   SkillRecipeItem,
   SkillScope,
   SkillsListResponse,
+  StrategistDiagnosis,
   TargetPlatform,
 } from "./types";
 
@@ -335,5 +341,66 @@ export const api = {
   applyReferenceToBrief: (projectId: string, analysisId: string) =>
     request<ProjectItem>(`/api/v1/projects/${projectId}/reference-analysis/${analysisId}/apply-to-brief`, {
       method: "POST",
+    }),
+
+  // Plans, 3 Experts, Ad-Law Radar & 10-Rule Shootability Linter (Phase 2 Step 2.3)
+  runStrategist: (projectId: string, extraNotes = "") =>
+    request<{ diagnosis: StrategistDiagnosis; ledger_entries: CostLedgerItem[] }>(
+      `/api/v1/projects/${projectId}/plans/strategize`,
+      { method: "POST", body: JSON.stringify({ extra_notes: extraNotes }) }
+    ),
+  listPlans: (projectId: string) => request<PlanVersionItem[]>(`/api/v1/projects/${projectId}/plans`),
+  generatePlan: (projectId: string, body: { direction_index: number; custom_instruction?: string }) =>
+    request<{ plan: PlanVersionItem; project: ProjectItem; ledger_entries: CostLedgerItem[] }>(
+      `/api/v1/projects/${projectId}/plans/generate`,
+      { method: "POST", body: JSON.stringify(body) }
+    ),
+  saveManualPlan: (
+    projectId: string,
+    body: { script_text: string; direction_index?: number; base_version_id?: string | null }
+  ) =>
+    request<PlanVersionItem>(`/api/v1/projects/${projectId}/plans/manual`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  sanitizePlanAdLaw: (projectId: string, versionId: string) =>
+    request<{
+      plan: PlanVersionItem;
+      replaced_count: number;
+      warnings_before_count: number;
+      warnings_after_count: number;
+    }>(`/api/v1/projects/${projectId}/plans/${versionId}/sanitize-ad-law`, { method: "POST" }),
+  rollbackPlan: (projectId: string, versionId: string) =>
+    request<PlanVersionItem>(`/api/v1/projects/${projectId}/plans/${versionId}/rollback`, { method: "POST" }),
+  compilePlanShots: (projectId: string, versionId: string, autoFix = true) =>
+    request<{
+      plan_version_id: string;
+      shots: ShotItem[];
+      lint_report: ShootabilityLintReport;
+      fix_actions: string[];
+      ledger_entries: CostLedgerItem[];
+    }>(`/api/v1/projects/${projectId}/plans/${versionId}/compile-shots`, {
+      method: "POST",
+      body: JSON.stringify({ auto_fix: autoFix }),
+    }),
+  listPlanShots: (projectId: string, versionId: string) =>
+    request<{ plan_version_id: string; shots: ShotItem[]; lint_report: ShootabilityLintReport }>(
+      `/api/v1/projects/${projectId}/plans/${versionId}/shots`
+    ),
+  autofixPlanShots: (projectId: string, versionId: string) =>
+    request<{
+      plan_version_id: string;
+      shots: ShotItem[];
+      lint_report: ShootabilityLintReport;
+      fix_actions: string[];
+      ledger_entries: CostLedgerItem[];
+    }>(`/api/v1/projects/${projectId}/plans/${versionId}/autofix-shots`, { method: "POST" }),
+  lintPreview: (
+    projectId: string,
+    body: { shots: ShotSpecInputItem[]; script_text?: string; target_duration_ms?: number; apply_auto_fix?: boolean }
+  ) =>
+    request<LintPreviewResponse>(`/api/v1/projects/${projectId}/plans/lint-preview`, {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
 };

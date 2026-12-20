@@ -456,3 +456,134 @@ export interface ReferenceAnalysisRecord {
   updated_at: string;
   result: ReferenceAnalysisResult | null;
 }
+
+// Phase 2 Step 2.3: 3 Experts, Ad-Law Radar, Immutable PlanVersion & 10-Rule Shootability Linter
+export interface AdLawWarningItem {
+  rule_code: string;
+  severity: "ERROR" | "WARN";
+  category: string;
+  category_label: string;
+  matched_text: string;
+  start_offset: number;
+  end_offset: number;
+  context_snippet: string;
+  reason: string;
+  suggested_replacement: string;
+}
+
+export interface CostTierEstimateItem {
+  tier_id: "economy_4080_upscale" | "standard_1080p_hybrid" | "flagship_4k_hero";
+  label: string;
+  estimated_shots: number;
+  estimated_cost_cny: number;
+  estimated_margin_pct: number | null;
+  recommended: boolean;
+  pipeline_summary: string;
+}
+
+export interface StrategistDiagnosis {
+  core_selling_points: string[];
+  target_audience: string;
+  hook_strategy: string;
+  gap_questions: string[];
+  cost_tiers: CostTierEstimateItem[];
+  reference_dna_applied: boolean;
+  provider: string;
+  model_name: string;
+  cost_cny: number;
+}
+
+export interface CreativeDirectionItem {
+  direction_index: number;
+  style_tag: string;
+  title: string;
+  hook_3s: string;
+  narrative_arc: string;
+  visual_tone: string;
+  cta_line: string;
+}
+
+export interface PlanVersionItem {
+  id: string;
+  project_id: string;
+  version_no: number;
+  direction_index: number;
+  directions: CreativeDirectionItem[];
+  script_text: string;
+  ad_law_warnings: AdLawWarningItem[];
+  ad_law_error_count: number;
+  shot_count: number;
+  is_active: boolean;
+  created_by: string;
+  created_at: string;
+}
+
+export interface LintIssueItem {
+  rule_id: string;
+  severity: "ERROR" | "WARN";
+  shot_index: number | null;
+  shot_id: string | null;
+  title: string;
+  detail: string;
+  auto_fixable: boolean;
+  suggested_fix: string;
+}
+
+export interface RuleCatalogSummaryItem {
+  rule_id: string;
+  severity: "ERROR" | "WARN";
+  title: string;
+  hit_count: number;
+  passed: boolean;
+}
+
+export interface ShootabilityLintReport {
+  passed: boolean;
+  error_count: number;
+  warning_count: number;
+  total_shots: number;
+  total_duration_ms: number;
+  target_duration_ms: number;
+  duration_delta_ms: number;
+  issues: LintIssueItem[];
+  rule_matrix: RuleCatalogSummaryItem[];
+}
+
+export interface ShotItem {
+  id: string;
+  plan_version_id: string;
+  order_index: number;
+  beat_label: string;
+  start_ms: number;
+  duration_ms: number;
+  shot_size: string;
+  camera_motion: string;
+  visual_desc: string;
+  narration_text: string;
+  bible_asset_ids: string[];
+  model_prompts: Record<string, string>;
+  lint_warnings: LintIssueItem[];
+  qc_status: string;
+}
+
+export interface ShotSpecInputItem {
+  id?: string | null;
+  order_index?: number;
+  beat_label: string;
+  start_ms?: number;
+  duration_ms: number;
+  shot_size: string;
+  camera_motion: string;
+  visual_desc: string;
+  narration_text?: string;
+  bible_asset_ids?: string[];
+  model_prompts?: Record<string, string>;
+}
+
+export interface LintPreviewResponse {
+  ad_law_warnings: AdLawWarningItem[];
+  lint_report_before: ShootabilityLintReport;
+  fixed_shots: ShotSpecInputItem[] | null;
+  lint_report_after: ShootabilityLintReport | null;
+  fix_actions: string[];
+}

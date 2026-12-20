@@ -52,6 +52,8 @@ import type {
 } from "@/lib/types";
 import { BrandMark, FloatingIcon3D, SIX_PIPELINE_STEPS, type StepId } from "./StudioIcons3D";
 import { ReferenceAnalysisPanel } from "./ReferenceAnalysisPanel";
+import { CreativeScriptPanel } from "./CreativeScriptPanel";
+import { ShootabilityLinterPanel } from "./ShootabilityLinterPanel";
 
 interface ProjectWorkbenchViewProps {
   project: ProjectItem;
@@ -200,11 +202,19 @@ export function ProjectWorkbenchView({
         tone: hasRisk ? ("warn" as const) : lockedBibleCount > 0 ? ("ok" as const) : ("muted" as const),
       };
     }
+    if (stepId === "step3") {
+      return {
+        counter: project.active_plan_version_id ? "已有激活脚本" : "待策略/编剧",
+        statusText: project.active_plan_version_id ? "脚本就绪" : "可生成",
+        filled: project.active_plan_version_id ? 3 : 1,
+        tone: project.active_plan_version_id ? ("ok" as const) : ("muted" as const),
+      };
+    }
     if (stepId === "step4") {
       return {
-        counter: project.animatic_locked ? "预演已锁稿" : "未锁稿",
-        statusText: project.animatic_locked ? "已锁稿" : "二期接口",
-        filled: project.animatic_locked ? 5 : 1,
+        counter: project.animatic_locked ? "预演已锁稿" : "Linter 就绪",
+        statusText: project.animatic_locked ? "已锁稿" : "可编译校验",
+        filled: project.animatic_locked ? 5 : 2,
         tone: project.animatic_locked ? ("ok" as const) : ("muted" as const),
       };
     }
@@ -1239,6 +1249,20 @@ export function ProjectWorkbenchView({
                   </div>
                 )}
 
+                {/* STEP 03 分镜与音轨 → 脚本与广告法（Phase 2 Step 2.3） */}
+                {activeStepId === "step3" && activeSubId === "script" && (
+                  <CreativeScriptPanel
+                    project={project}
+                    onJumpToLinter={() => {
+                      setActiveStepId("step4");
+                      setActiveSubId("linter");
+                    }}
+                    onRefreshProjectData={loadProjectData}
+                    onRefreshAll={onRefreshAll}
+                    onNotify={onNotify}
+                  />
+                )}
+
                 {/* STEP 04 Animatic 真实锁稿门禁控制面板 */}
                 {activeStepId === "step4" && activeSubId === "gate" && (
                   <div className="max-w-3xl space-y-5">
@@ -1293,11 +1317,21 @@ export function ProjectWorkbenchView({
                   </div>
                 )}
 
-                {/* Phase 2-5 标准化预留接口面板（Step 03 / Step 04 linter+safezone / Step 05 / Step 06） */}
+                {/* STEP 04 可拍性 10 条规则与四模型方言编译器（Phase 2 Step 2.3） */}
+                {activeStepId === "step4" && activeSubId === "linter" && (
+                  <ShootabilityLinterPanel
+                    project={project}
+                    onRefreshProjectData={loadProjectData}
+                    onNotify={onNotify}
+                  />
+                )}
+
+                {/* Phase 2-5 标准化预留接口面板（Step 03 audio/shots / Step 04 safezone / Step 05 / Step 06） */}
                 {!(
                   activeStepId === "step1" ||
                   activeStepId === "step2" ||
-                  (activeStepId === "step4" && activeSubId === "gate")
+                  (activeStepId === "step3" && activeSubId === "script") ||
+                  (activeStepId === "step4" && ["gate", "linter"].includes(activeSubId))
                 ) && (
                   <div className="max-w-3xl space-y-5">
                     <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
