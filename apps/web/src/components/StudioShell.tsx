@@ -341,12 +341,12 @@ export function StudioShell() {
                     <span className="text-[10.5px] font-medium leading-none">{item.label}</span>
 
                     {item.badge && (
-                      <span className="absolute right-0.5 top-0.5 rounded bg-[var(--accent)] px-1 py-[1px] text-[8.5px] font-extrabold leading-none text-[var(--accent-ink)]">
+                      <span className="badge-mercury absolute right-0.5 top-0.5 rounded px-1 py-[1px] text-[8.5px] font-extrabold leading-none">
                         {item.badge}
                       </span>
                     )}
                     {item.id === "skills" && mountedSkillIds.length > 0 && (
-                      <span className="tabular absolute right-1 top-1 grid h-3.5 min-w-[14px] place-items-center rounded-full bg-[var(--accent)] px-1 text-[9px] font-bold text-[var(--accent-ink)]">
+                      <span className="badge-mercury tabular absolute right-1 top-1 grid h-3.5 min-w-[14px] place-items-center rounded-full px-1 text-[9px] font-bold">
                         {mountedSkillIds.length}
                       </span>
                     )}
@@ -460,7 +460,7 @@ export function StudioShell() {
                 <button
                   type="button"
                   onClick={() => setNewProjectBp("product_ad")}
-                  className="inline-flex items-center gap-1 rounded-full bg-[var(--accent)] px-3.5 py-1 text-[12.5px] font-semibold text-[var(--accent-ink)] transition-colors hover:bg-[var(--accent-bright)]"
+                  className="btn-mercury inline-flex items-center gap-1 rounded-full px-3.5 py-1 text-[12.5px] font-semibold"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   新建项目
@@ -593,7 +593,7 @@ export function StudioShell() {
                           onClick={() => setAssetsSubTab("media")}
                           className={`rounded-full px-4 py-1.5 text-[13px] font-medium transition-colors ${
                             assetsSubTab === "media"
-                              ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                              ? "pill-mercury font-semibold"
                               : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                           }`}
                         >
@@ -604,7 +604,7 @@ export function StudioShell() {
                           onClick={() => setAssetsSubTab("bible")}
                           className={`rounded-full px-4 py-1.5 text-[13px] font-medium transition-colors ${
                             assetsSubTab === "bible"
-                              ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                              ? "pill-mercury font-semibold"
                               : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                           }`}
                         >
@@ -644,7 +644,7 @@ export function StudioShell() {
                             onClick={() => setBusinessSubTab(t.id)}
                             className={`rounded-full px-4 py-1.5 text-[13px] font-medium transition-colors ${
                               businessSubTab === t.id
-                                ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                                ? "pill-mercury font-semibold"
                                 : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                             }`}
                           >

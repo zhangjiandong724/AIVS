@@ -459,7 +459,7 @@ export function StudioHomeView({
               <button
                 type="button"
                 onClick={() => onCreateProjectWithBlueprint(selectedBp)}
-                className="inline-flex items-center gap-2 rounded-full bg-[var(--accent)] px-6 py-2.5 text-[14px] font-semibold text-[var(--accent-ink)] shadow-[0_8px_30px_rgba(242,201,76,0.28)] transition-all hover:-translate-y-0.5 hover:bg-[var(--accent-bright)]"
+                className="btn-mercury inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-[14px] font-semibold"
               >
                 开始制片
                 <ArrowRight className="h-4 w-4" />
@@ -556,7 +556,7 @@ export function StudioHomeView({
                   onClick={() => setStaggerMode("business")}
                   className={`rounded-full px-3.5 py-1 text-[12.5px] font-medium transition-colors ${
                     staggerMode === "business"
-                      ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                      ? "pill-mercury font-semibold"
                       : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   }`}
                 >
@@ -567,7 +567,7 @@ export function StudioHomeView({
                   onClick={() => setStaggerMode("steps")}
                   className={`rounded-full px-3.5 py-1 text-[12.5px] font-medium transition-colors ${
                     staggerMode === "steps"
-                      ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                      ? "pill-mercury font-semibold"
                       : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   }`}
                 >
@@ -608,7 +608,7 @@ export function StudioHomeView({
                         {card.code}
                       </span>
                       {active ? (
-                        <span className="grid h-5 w-5 place-items-center rounded-full bg-[var(--accent)] text-[var(--accent-ink)]">
+                        <span className="badge-mercury grid h-5 w-5 place-items-center rounded-full">
                           <Check className="h-3.5 w-3.5 stroke-[2.8]" />
                         </span>
                       ) : (
@@ -784,7 +784,7 @@ export function StudioHomeView({
                     }}
                     className={`rounded-full px-3.5 py-1 text-[12.5px] font-medium transition-colors ${
                       accordionTab === t.id
-                        ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                        ? "pill-mercury font-semibold"
                         : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     }`}
                   >
@@ -881,7 +881,7 @@ export function StudioHomeView({
                               onOpenModelsHub();
                             }
                           }}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 text-[13px] font-semibold text-[var(--accent-ink)] transition-colors hover:bg-[var(--accent-bright)]"
+                          className="btn-mercury inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[13px] font-semibold"
                         >
                           {model.modalityTarget ? "立即进入工坊" : "配置此编剧大脑"}
                           <ArrowRight className="h-3.5 w-3.5" />
@@ -1038,8 +1038,8 @@ export function StudioHomeView({
                         onClick={() => onToggleMountSkill(sk.id)}
                         className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                           mounted
-                            ? "bg-[var(--accent)] text-[var(--accent-ink)]"
-                            : "border border-[var(--border-strong)] text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]"
+                            ? "pill-mercury"
+                            : "border border-[var(--border-strong)] text-[var(--text-secondary)] hover:border-white/30 hover:text-[var(--text-primary)]"
                         }`}
                       >
                         {mounted ? "已挂载" : "挂载"}

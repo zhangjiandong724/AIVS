@@ -12,6 +12,7 @@
 - **`72px` 超窄暗黑左侧图标轨 + `50px` 轻薄玻璃顶栏 + `30px` 底部硬件/账本状态条**（[StudioShell.tsx](file:///g:/Antigravity/AIVS%20%E2%80%94%20AI%20Video%20Studio/apps/web/src/components/StudioShell.tsx)、[globals.css](file:///g:/Antigravity/AIVS%20%E2%80%94%20AI%20Video%20Studio/apps/web/src/app/globals.css)）：释放 >94% 水平视觉空间，集成 8 大清晰图标轨（`首页 / 项目库 / 工坊 / 导演台 [NEW] / 大模型 / Skill / 资产库 / 商业`）及轨底快捷文件抽屉。
 - **全幅本地 NVENC 循环展映 Hero（零外网依赖）**（[StudioHomeView.tsx](file:///g:/Antigravity/AIVS%20%E2%80%94%20AI%20Video%20Studio/apps/web/src/components/StudioHomeView.tsx)）：使用本机 RTX 4080 `h264_nvenc` 硬编合成 4 段无缝循环商业暗调光影 MP4 落盘于 `apps/web/public/showreel/`（`reel-01-product.mp4` 290.5 KB、`reel-02-macro.mp4` 339.9 KB、`reel-03-cinema.mp4` 249.4 KB、`reel-04-director3d.mp4` 365.8 KB），配合 4 段自动推进进度条切换器与电影斜体主标题。
 - **错落高差（Staggered Offset）竖版动态 3D 卡片阵**：支持「4 大赛道 + 3D 导演台 + 单模态工坊」与「6 大工业制片步骤（01–06）」双视图切换，完整保留 10 枚 PBR 3D 悬浮雕塑图标暗底无缝融合。
+- **全站主按钮与高亮胶囊升级为动态金属水银液体效果（Rev.1 视觉打磨）**：针对「黄色实心按钮突兀」的反馈，在 [globals.css](file:///g:/Antigravity/AIVS%20%E2%80%94%20AI%20Video%20Studio/apps/web/src/app/globals.css) 中打造 `.btn-mercury` / `.pill-mercury` / `.badge-mercury` 三层物理液态铂铬材质（`mercuryFlow` 流动液态铬基底 + `::before` 弧面玻璃高光液膜 + `::after` 45° 周期镜面流光扫射），覆盖全站主 CTA、分段胶囊、工坊/3D 导演台操作按钮及次级页兜底，并已写入 [AGENTS.md](file:///g:/Antigravity/AIVS%20%E2%80%94%20AI%20Video%20Studio/AGENTS.md) 铁律八永久固化。
 - **热门模型横向手风琴展柜**：覆盖 `视频 / 图片 / 对话编剧 / 音频配乐` 4 大分类，1 张展开大卡（展示定价、本地 4080 零成本/聚合网关标识与直达工坊按钮）+ 5 张竖排折拢光条平滑展开。
 
 ### 2. 单模态「底部悬浮胶囊操控坞」工坊

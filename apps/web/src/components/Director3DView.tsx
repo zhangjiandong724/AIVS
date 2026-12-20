@@ -674,7 +674,7 @@ export function Director3DView({ onSendToVideoStudio, onNotify }: Director3DView
             onClick={() => setViewMode("staging")}
             className={`rounded-full px-3.5 py-1 text-[12px] font-semibold transition-colors ${
               viewMode === "staging"
-                ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                ? "pill-mercury"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
@@ -685,7 +685,7 @@ export function Director3DView({ onSendToVideoStudio, onNotify }: Director3DView
             onClick={() => setViewMode("preview")}
             className={`rounded-full px-3.5 py-1 text-[12px] font-semibold transition-colors ${
               viewMode === "preview"
-                ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                ? "pill-mercury"
                 : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
@@ -718,7 +718,7 @@ export function Director3DView({ onSendToVideoStudio, onNotify }: Director3DView
             type="button"
             disabled={recording}
             onClick={handleRecordPrevisVideo}
-            className="inline-flex items-center gap-1 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[12px] font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-bright)]"
+            className="btn-mercury inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[12px] font-semibold"
           >
             <Video className="h-3.5 w-3.5" />
             {recording ? "录制白模中..." : "导出预演片 (¥0)"}
@@ -968,7 +968,7 @@ export function Director3DView({ onSendToVideoStudio, onNotify }: Director3DView
                 `严格参考 3D 导演台白模预演（${PRESET_SCENES[presetId].title} · ${aspectFrame} · 光照 ${worldHour}:00 · ${activeShots.length} 机位镜头序列），仅保留机位构图、焦段变化与主体站位，渲染为商业级实景成片。`
               )
             }
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] py-2 text-[12.5px] font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-bright)]"
+            className="btn-mercury flex w-full items-center justify-center gap-1.5 rounded-xl py-2 text-[12.5px] font-semibold"
           >
             <Film className="h-3.5 w-3.5" />
             带白模锁镜指令发往视频工坊
@@ -984,7 +984,7 @@ export function Director3DView({ onSendToVideoStudio, onNotify }: Director3DView
             <button
               type="button"
               onClick={() => setPlaying((p) => !p)}
-              className="grid h-7 w-7 place-items-center rounded-full bg-[var(--accent)] text-[var(--accent-ink)]"
+              className="btn-mercury grid h-7 w-7 place-items-center rounded-full"
             >
               {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 fill-current" />}
             </button>

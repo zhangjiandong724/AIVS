@@ -136,7 +136,7 @@ export function SkillHubView({
           <button
             type="button"
             onClick={() => setCreateOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 text-[13px] font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-bright)]"
+            className="btn-mercury inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[13px] font-semibold"
           >
             <Plus className="h-4 w-4" />
             新建自定义 Skill
@@ -154,7 +154,7 @@ export function SkillHubView({
               onClick={() => setScope(st.id)}
               className={`rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition-colors ${
                 scope === st.id
-                  ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                  ? "pill-mercury font-semibold"
                   : "border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               }`}
             >
@@ -229,8 +229,8 @@ export function SkillHubView({
                     }}
                     className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-[11.5px] font-semibold transition-colors ${
                       mounted
-                        ? "bg-[var(--accent)] text-[var(--accent-ink)]"
-                        : "border border-[var(--border-strong)] text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]"
+                        ? "pill-mercury"
+                        : "border border-[var(--border-strong)] text-[var(--text-secondary)] hover:border-white/30 hover:text-[var(--text-primary)]"
                     }`}
                   >
                     {mounted && <Check className="h-3 w-3 stroke-[2.8]" />}
@@ -296,8 +296,8 @@ export function SkillHubView({
                 onClick={() => onToggleMountSkill(activeSkill.id)}
                 className={`w-full rounded-xl py-2.5 text-[13.5px] font-semibold transition-colors ${
                   mountedSkillIds.includes(activeSkill.id)
-                    ? "border border-[var(--accent-border)] bg-[var(--accent-surface)] text-[var(--accent-bright)]"
-                    : "bg-[var(--accent)] text-[var(--accent-ink)] hover:bg-[var(--accent-bright)]"
+                    ? "border border-white/20 bg-white/[0.08] text-[var(--text-primary)]"
+                    : "btn-mercury"
                 }`}
               >
                 {mountedSkillIds.includes(activeSkill.id)
@@ -414,7 +414,7 @@ export function SkillHubView({
                 type="button"
                 disabled={saving}
                 onClick={() => void handleCreate()}
-                className="rounded-xl bg-[var(--accent)] px-5 py-2 text-[13px] font-semibold text-[var(--accent-ink)] hover:bg-[var(--accent-bright)]"
+                className="btn-mercury rounded-xl px-5 py-2 text-[13px] font-semibold"
               >
                 {saving ? "保存中..." : "保存到本地 Skill 库"}
               </button>

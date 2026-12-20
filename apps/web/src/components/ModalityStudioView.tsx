@@ -342,7 +342,7 @@ export function ModalityStudioView({
                   }}
                   className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-[12.5px] font-medium transition-colors ${
                     active
-                      ? "bg-[var(--accent)] text-[var(--accent-ink)]"
+                      ? "pill-mercury font-semibold"
                       : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                   }`}
                 >
@@ -539,7 +539,7 @@ export function ModalityStudioView({
                     onClick={() => setCameraGroupIdx(idx)}
                     className={`rounded-full px-2.5 py-0.5 text-[11.5px] transition-colors ${
                       cameraGroupIdx === idx
-                        ? "bg-[var(--accent)] font-semibold text-[var(--accent-ink)]"
+                        ? "pill-mercury font-semibold"
                         : "bg-white/[0.05] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     }`}
                   >
@@ -922,7 +922,7 @@ export function ModalityStudioView({
                     type="button"
                     disabled={running}
                     onClick={() => void handleRunSandboxProbe()}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--accent)] px-5 text-[13px] font-semibold text-[var(--accent-ink)] shadow-[0_6px_24px_rgba(242,201,76,0.28)] transition-colors hover:bg-[var(--accent-bright)]"
+                    className="btn-mercury inline-flex h-9 items-center gap-1.5 rounded-full px-5 text-[13px] font-semibold"
                   >
                     {tab === "video" && !activeProject?.animatic_locked ? (
                       <AlertTriangle className="h-3.5 w-3.5" />
