@@ -843,3 +843,72 @@ export interface ComfyRenderJobResult {
   workflow_node_count: number;
   workflow_graph: Record<string, unknown>;
 }
+
+export type VideoTier = "draft_720p" | "standard_1080p" | "hero_4k";
+
+export interface ShotTakeItem {
+  id: string;
+  shot_id: string;
+  take_no: number;
+  provider: string;
+  model_name: string;
+  tier: VideoTier;
+  seed: number | null;
+  raw_media_id: string | null;
+  raw_stream_url: string | null;
+  upscaled_media_id: string | null;
+  upscaled_stream_url: string | null;
+  consistency_score: number | null;
+  cost_cny: number;
+  is_selected: boolean;
+  is_wasted: boolean;
+  has_first_frame: boolean;
+  has_last_frame: boolean;
+  duration_ms: number | null;
+  width: number | null;
+  height: number | null;
+  created_at: string;
+}
+
+export interface FactoryShotItem {
+  shot_id: string;
+  order_index: number;
+  beat_label: string;
+  start_ms: number;
+  duration_ms: number;
+  shot_size: string;
+  camera_motion: string;
+  visual_desc: string;
+  narration_text: string;
+  keyframe_media_id: string | null;
+  keyframe_stream_url: string | null;
+  endframe_media_id: string | null;
+  endframe_stream_url: string | null;
+  selected_take_id: string | null;
+  model_prompts: Record<string, string>;
+  takes: ShotTakeItem[];
+}
+
+export interface WasteAnalyticsSummary {
+  total_shots: number;
+  selected_shots_count: number;
+  total_takes: number;
+  selected_takes_count: number;
+  wasted_takes_count: number;
+  pending_takes_count: number;
+  total_video_cost_cny: number;
+  selected_cost_cny: number;
+  wasted_cost_cny: number;
+  waste_rate_pct: number;
+}
+
+export interface VideoFactoryOverviewResponse {
+  project_id: string;
+  animatic_locked: boolean;
+  active_plan_version_id: string | null;
+  video_provider: string;
+  video_model: string;
+  video_is_mock: boolean;
+  shots: FactoryShotItem[];
+  waste_summary: WasteAnalyticsSummary;
+}

@@ -1304,12 +1304,98 @@ class HttpVideoRouterAdapter(VideoAdapter):
         tier: Literal["draft_720p", "standard_1080p", "hero_4k"] = "draft_720p",
         output_dir: Path | None = None,
     ) -> tuple[GeneratedMediaArtifact, UsageCost]:
-        raise ProviderInvocationError(
-            "video",
-            self.provider_name,
-            self.model_name,
-            "云端视频抽卡轮询管线归属 Phase 3 Step 3.2，当前请先锁定 Animatic 预演或使用离线仿真驱动。",
+        """
+        多供应商云端视频生成提交-轮询-下载统一管线：
+        支持 Token6688 聚合网关 / Kling / Seedance / Veo / Runway 的标准异步视频接口，
+        自动编码首尾帧（First-Last Frame）并校验落盘 MP4。
+        """
+        if not self.base_url or not self.api_key:
+            raise ProviderConfigError("video", self.provider_name, f"缺少视频供应商 [{self.provider_name}] 的 Base URL 或 API Key")
+
+        t0 = time.perf_counter()
+        safe_dur = max(1.5, min(10.0, duration_s))
+        res_map = {"draft_720p": "720p", "standard_1080p": "1080p", "hero_4k": "4k"}
+        payload: dict[str, Any] = {
+            "model": self.model_name,
+            "prompt": prompt,
+            "duration": int(round(safe_dur)),
+            "resolution": res_map.get(tier, "720p"),
+        }
+        if first_frame and first_frame.is_file():
+            b64_f = base64.b64encode(first_frame.read_bytes()).decode("ascii")
+            payload["image"] = f"data:image/png;base64,{b64_f}"
+            payload["first_frame_image"] = payload["image"]
+        if last_frame and last_frame.is_file():
+            b64_l = base64.b64encode(last_frame.read_bytes()).decode("ascii")
+            payload["tail_image"] = f"data:image/png;base64,{b64_l}"
+            payload["last_frame_image"] = payload["tail_image"]
+
+        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        video_bytes: bytes | None = None
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            resp = await client.post(f"{self.base_url}/videos/generations", headers=headers, json=payload)
+            if resp.status_code >= 400:
+                raise ProviderInvocationError(
+                    "video", self.provider_name, self.model_name, resp.text[:300], http_status=resp.status_code
+                )
+            data = resp.json()
+            # 1) 同步直接返回 video_url
+            direct_url = data.get("video_url") or ((data.get("data") or [{}])[0].get("url") if isinstance(data.get("data"), list) else None)
+            task_id = data.get("task_id") or data.get("id")
+            if direct_url:
+                dl = await client.get(direct_url)
+                dl.raise_for_status()
+                video_bytes = dl.content
+            elif task_id:
+                # 2) 异步轮询至成片下载
+                deadline = time.perf_counter() + 240.0
+                while time.perf_counter() < deadline:
+                    await asyncio.sleep(3.0)
+                    poll = await client.get(f"{self.base_url}/videos/generations/{task_id}", headers=headers)
+                    if poll.status_code >= 400:
+                        continue
+                    pdata = poll.json()
+                    st = str(pdata.get("status") or "").lower()
+                    if st in ("succeeded", "completed", "success"):
+                        vurl = pdata.get("video_url") or (pdata.get("output") or {}).get("video_url")
+                        if vurl:
+                            dl = await client.get(vurl)
+                            dl.raise_for_status()
+                            video_bytes = dl.content
+                            break
+                    elif st in ("failed", "error", "cancelled"):
+                        raise ProviderInvocationError(
+                            "video", self.provider_name, self.model_name, str(pdata.get("error") or f"任务失败: {st}")
+                        )
+
+        if not video_bytes:
+            raise ProviderInvocationError("video", self.provider_name, self.model_name, "视频供应商轮询超时或未返回有效视频流")
+
+        out_dir = _resolve_dir(output_dir, "cloud_video")
+        target = out_dir / f"take_{uuid.uuid4().hex[:12]}.mp4"
+        target.write_bytes(video_bytes)
+        meta = probe_media_file(target, "video", get_settings())
+        artifact = GeneratedMediaArtifact(
+            local_path=target,
+            mime_type="video/mp4",
+            sha256=_sha256_bytes(video_bytes),
+            size_bytes=len(video_bytes),
+            duration_ms=meta.duration_ms or int(round(safe_dur * 1000)),
+            width=meta.width,
+            height=meta.height,
+            fps=meta.fps or 24.0,
+            provider_meta={"tier": tier, "has_first_frame": bool(first_frame), "has_last_frame": bool(last_frame)},
         )
+        usage = UsageCost(
+            adapter_type="video",
+            provider=self.provider_name,
+            model_name=self.model_name,
+            usage_units=round(safe_dur, 2),
+            unit_name="seconds",
+            amount_cny=self.estimate_cost_cny(safe_dur, tier=tier),
+            latency_ms=max(1, int((time.perf_counter() - t0) * 1000)),
+        )
+        return artifact, usage
 
 
 class HttpMusicSFXAdapter(MusicSFXAdapter):

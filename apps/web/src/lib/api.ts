@@ -4,6 +4,8 @@ import type {
   AnimaticRenderRecord,
   ComfyTemplatesResponse,
   GPUStudioStatusResponse,
+  VideoFactoryOverviewResponse,
+  VideoTier,
   AspectRatio,
   AudioAlignmentPayload,
   BibleAssetItem,
@@ -572,4 +574,44 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body || { task_count: 10, hold_ms_per_task: 60 }),
     }),
+
+  // Phase 3 Step 3.2: Multi-Take Video Factory & First-Last Frame Anchoring
+  getVideoFactory: (projectId: string) =>
+    request<VideoFactoryOverviewResponse>(`/api/v1/projects/${projectId}/video-factory`),
+  updateShotFrames: (
+    projectId: string,
+    shotId: string,
+    body: { keyframe_media_id?: string | null; endframe_media_id?: string | null; clear_endframe?: boolean }
+  ) =>
+    request<VideoFactoryOverviewResponse>(`/api/v1/projects/${projectId}/shots/${shotId}/frames`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  generateShotTakes: (
+    projectId: string,
+    shotId: string,
+    body: { take_count: number; tier: VideoTier; custom_prompt?: string | null; use_endframe?: boolean }
+  ) =>
+    request<{
+      job_id: string;
+      status: string;
+      shot_id: string;
+      take_count: number;
+      tier: VideoTier;
+      estimated_total_cny: number;
+      sse_url: string;
+    }>(`/api/v1/projects/${projectId}/shots/${shotId}/takes/generate`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  selectShotTake: (projectId: string, shotId: string, takeId: string) =>
+    request<VideoFactoryOverviewResponse>(
+      `/api/v1/projects/${projectId}/shots/${shotId}/takes/${takeId}/select`,
+      { method: "POST" }
+    ),
+  markShotTakeWasted: (projectId: string, shotId: string, takeId: string, wasted: boolean) =>
+    request<VideoFactoryOverviewResponse>(
+      `/api/v1/projects/${projectId}/shots/${shotId}/takes/${takeId}/waste`,
+      { method: "POST", body: JSON.stringify({ wasted }) }
+    ),
 };

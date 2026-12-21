@@ -12,6 +12,7 @@ from app.core.compliance import _collect_project_media_ids, evaluate_compliance_
 from app.core.job_engine import JobContext, JobEngine
 from app.core.media_ingest import EXTENSION_TO_MIME, mount_local_file
 from app.core.reference_analyzer import run_reference_video_analysis
+from app.core.video_factory import run_multi_take_generation_pipeline
 from app.core.vram_arbiter import VRAMLeaseManager
 from app.models.domain import MediaFile, Project, Shot, utc_now_iso
 from app.providers.billing import BillableProviderGateway
@@ -351,6 +352,36 @@ def _make_vram_stress_workload_handler(vram_arbiter: VRAMLeaseManager):
     return handle_vram_stress_workload
 
 
+def _make_shot_takes_generate_handler(provider_gateway: BillableProviderGateway):
+    def handle_shot_takes_generate(payload: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+        project_id = str(payload.get("project_id") or ctx.project_id or "").strip()
+        shot_id = str(payload.get("shot_id") or "").strip()
+        if not project_id or not shot_id:
+            raise ValueError("payload 缺少必填字段 project_id 或 shot_id")
+        take_count = max(1, min(4, int(payload.get("take_count", 3))))
+        tier = str(payload.get("tier") or "draft_720p")
+        if tier not in ("draft_720p", "standard_1080p", "hero_4k"):
+            tier = "draft_720p"
+        custom_prompt = payload.get("custom_prompt")
+        use_endframe = bool(payload.get("use_endframe", True))
+        return run_multi_take_generation_pipeline(
+            job_id=ctx.job_id,
+            project_id=project_id,
+            shot_id=shot_id,
+            take_count=take_count,
+            tier=tier,  # type: ignore[arg-type]
+            custom_prompt=str(custom_prompt) if custom_prompt else None,
+            use_endframe=use_endframe,
+            db_manager=ctx.db_manager,
+            settings=ctx.settings,
+            provider_gateway=provider_gateway,
+            report_progress=ctx.report_progress,
+            check_cancelled=ctx.check_cancelled,
+        )
+
+    return handle_shot_takes_generate
+
+
 def register_builtin_handlers(
     engine: JobEngine,
     *,
@@ -368,6 +399,10 @@ def register_builtin_handlers(
         engine.register_handler(
             "animatic_render",
             _make_animatic_render_handler(provider_gateway),
+        )
+        engine.register_handler(
+            "shot_takes_generate",
+            _make_shot_takes_generate_handler(provider_gateway),
         )
     if vram_arbiter is not None:
         engine.register_handler(

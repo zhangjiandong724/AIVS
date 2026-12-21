@@ -58,6 +58,7 @@ import { AudioLockPanel } from "./AudioLockPanel";
 import { AtomicShotEditorPanel } from "./AtomicShotEditorPanel";
 import { AnimaticStudioPanel } from "./AnimaticStudioPanel";
 import { VramComfyStudioPanel } from "./VramComfyStudioPanel";
+import { VideoFactoryPanel } from "./VideoFactoryPanel";
 
 interface ProjectWorkbenchViewProps {
   project: ProjectItem;
@@ -1303,6 +1304,19 @@ export function ProjectWorkbenchView({
                   />
                 )}
 
+                {/* STEP 05 多路由视频工厂 Multi-Take 抽卡池 & 首尾帧锚定（Phase 3 Step 3.2） */}
+                {activeStepId === "step5" && (activeSubId === "takes" || activeSubId === "frames") && (
+                  <VideoFactoryPanel
+                    project={project}
+                    media={media}
+                    mode={activeSubId === "frames" ? "frames" : "takes"}
+                    onToggleAnimatic={handleToggleAnimatic}
+                    onRefreshProjectData={loadProjectData}
+                    onRefreshAll={onRefreshAll}
+                    onNotify={onNotify}
+                  />
+                )}
+
                 {/* STEP 05 RTX 4080 显存仲裁器与 ComfyUI 无头棚拍重打光（Phase 3 Step 3.1） */}
                 {activeStepId === "step5" && activeSubId === "vram_comfy" && (
                   <VramComfyStudioPanel
@@ -1313,13 +1327,14 @@ export function ProjectWorkbenchView({
                   />
                 )}
 
-                {/* Phase 3.2-5 标准化预留接口面板（Step 05 后续子目 / Step 06） */}
+                {/* Phase 3.4-5 标准化预留接口面板（4080 4K 升格 / Step 06） */}
                 {!(
                   activeStepId === "step1" ||
                   activeStepId === "step2" ||
                   activeStepId === "step3" ||
                   activeStepId === "step4" ||
-                  (activeStepId === "step5" && activeSubId === "vram_comfy")
+                  (activeStepId === "step5" &&
+                    (activeSubId === "vram_comfy" || activeSubId === "takes" || activeSubId === "frames"))
                 ) && (
                   <div className="max-w-3xl space-y-5">
                     <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
