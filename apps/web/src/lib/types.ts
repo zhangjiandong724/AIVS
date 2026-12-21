@@ -640,3 +640,84 @@ export interface ShotMutationResponse {
   lint_report: ShootabilityLintReport;
   sync_delta_ms: number | null;
 }
+
+// Phase 2 Step 2.5: Keyframes, Animatic MP4 Renderer & Platform Safe Zone Player
+export interface PlatformSafeZoneSpec {
+  platform: "douyin" | "wechat_channels" | "xiaohongshu" | "youtube";
+  label: string;
+  top_blocked_end: number;
+  bottom_blocked_start: number;
+  left_blocked_end: number;
+  right_blocked_start: number;
+  subtitle_y_start: number;
+  subtitle_y_end: number;
+  notes: string;
+}
+
+export interface SubtitleCueItem {
+  shot_index: number;
+  shot_id: string;
+  start_ms: number;
+  end_ms: number;
+  text: string;
+  shot_size: string;
+  camera_motion: string;
+  beat_label: string;
+}
+
+export interface KeyframeArtifactItem {
+  shot_index: number;
+  shot_id: string;
+  media_id: string;
+  stream_url: string;
+  beat_label: string;
+  duration_ms: number;
+  camera_motion: string;
+}
+
+export interface AnimaticRenderResult {
+  render_id: string;
+  project_id: string;
+  plan_version_id: string;
+  rendered_at: string;
+  video_media_id: string;
+  video_stream_url: string;
+  video_duration_ms: number;
+  audio_duration_ms: number | null;
+  sync_delta_ms: number;
+  width: number;
+  height: number;
+  fps: number;
+  encoder: string;
+  has_audio: boolean;
+  has_bgm: boolean;
+  shot_count: number;
+  black_frame_count: number;
+  render_elapsed_ms: number;
+  total_cost_cny: number;
+  ledger_ids: string[];
+  srt_text: string;
+  subtitle_cues: SubtitleCueItem[];
+  keyframes: KeyframeArtifactItem[];
+  safe_zone: PlatformSafeZoneSpec;
+}
+
+export interface AnimaticRenderRecord {
+  render_id: string;
+  job_id: string;
+  project_id: string;
+  plan_version_id: string;
+  status: string;
+  progress_pct: number;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+  result: AnimaticRenderResult | null;
+}
+
+export interface AnimaticOverviewResponse {
+  project_id: string;
+  animatic_locked: boolean;
+  safe_zones: Record<string, PlatformSafeZoneSpec>;
+  records: AnimaticRenderRecord[];
+}

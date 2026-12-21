@@ -376,19 +376,53 @@ class MockImageAdapter(ImageAdapter):
 
         ffmpeg = find_media_binary("ffmpeg")
         if ffmpeg:
-            cmd = [
-                ffmpeg,
-                "-y",
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                f"color=c=#14171f:s={width}x{height}:d=0.1",
-                "-frames:v",
-                "1",
-                str(target),
-            ]
+            valid_anchor = next((p for p in (anchor_images or []) if p and Path(p).is_file()), None)
+            if valid_anchor is not None:
+                # 优先基于圣经真实锚图做等比裁切与电影感取景框融合
+                vf = (
+                    f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+                    f"crop={width}:{height},"
+                    f"drawbox=x={int(width * 0.06)}:y={int(height * 0.06)}:w={int(width * 0.88)}:h={int(height * 0.88)}:color=#f2c94c@0.42:t=4"
+                )
+                cmd = [
+                    ffmpeg, "-y", "-v", "error",
+                    "-i", str(valid_anchor),
+                    "-vf", vf,
+                    "-frames:v", "1",
+                    str(target),
+                ]
+            else:
+                # 6 套高定电影厂暗黑调色板（确保每镜视觉迥异且在 Ken Burns 运镜下动感鲜明、绝不触发黑帧误判）
+                palettes = [
+                    ("#1d1a14", "#f2c94c", "#8a6820", "#3a2f1c"),
+                    ("#121d2d", "#60a5fa", "#1e40af", "#1e2e46"),
+                    ("#23171d", "#f472b6", "#831843", "#36202a"),
+                    ("#11221d", "#34d399", "#065f46", "#1a352c"),
+                    ("#1c1f28", "#cbd5e1", "#475569", "#2c3140"),
+                    ("#241b14", "#fb923c", "#9a3412", "#3b281c"),
+                ]
+                digest = hashlib.sha256(f"{prompt}|{control_opts}".encode("utf-8")).digest()
+                bg, accent, mid, rim = palettes[digest[0] % len(palettes)]
+                shift_x = int((digest[1] / 255.0 - 0.5) * width * 0.14)
+                shift_y = int((digest[2] / 255.0 - 0.5) * height * 0.10)
+                bx = max(20, int(width * 0.24) + shift_x)
+                by = max(20, int(height * 0.22) + shift_y)
+                bw = int(width * 0.52)
+                bh = int(height * 0.44)
+                vf = (
+                    f"drawgrid=w={max(60, width // 3)}:h={max(60, height // 3)}:t=1:c=white@0.09,"
+                    f"drawbox=x={int(width * 0.08)}:y={int(height * 0.08)}:w={int(width * 0.84)}:h={int(height * 0.84)}:color={rim}@0.85:t=fill,"
+                    f"drawbox=x={bx}:y={by}:w={bw}:h={bh}:color={mid}@0.92:t=fill,"
+                    f"drawbox=x={bx + 26}:y={by + 26}:w={max(40, bw - 52)}:h={max(40, bh - 52)}:color={accent}@0.82:t=6,"
+                    f"drawbox=x={int(width * 0.14)}:y={int(height * 0.72)}:w={int(width * 0.72)}:h={max(10, int(height * 0.015))}:color={accent}@0.90:t=fill"
+                )
+                cmd = [
+                    ffmpeg, "-y", "-v", "error",
+                    "-f", "lavfi", "-i", f"color=c={bg}:s={width}x{height}:d=0.1",
+                    "-vf", vf,
+                    "-frames:v", "1",
+                    str(target),
+                ]
             await asyncio.to_thread(subprocess.run, cmd, check=True)
         else:
             _write_minimal_png(target)

@@ -1,5 +1,7 @@
 import type {
   AdapterType,
+  AnimaticOverviewResponse,
+  AnimaticRenderRecord,
   AspectRatio,
   AudioAlignmentPayload,
   BibleAssetItem,
@@ -493,4 +495,33 @@ export const api = {
     request<ShotMutationResponse>(`/api/v1/projects/${projectId}/plans/${versionId}/shots/sync-to-audio`, {
       method: "POST",
     }),
+
+  // Animatic Keyframes, MP4 Render & Video Gate Probe (Phase 2 Step 2.5)
+  submitAnimaticRender: (
+    projectId: string,
+    body?: { plan_version_id?: string | null; regenerate_keyframes?: boolean; fps?: number }
+  ) =>
+    request<{
+      render_id: string;
+      job_id: string;
+      project_id: string;
+      plan_version_id: string;
+      shot_count: number;
+      keyframes_to_generate: number;
+      estimated_cost_cny: number;
+      status: string;
+      sse_url: string;
+    }>(`/api/v1/projects/${projectId}/animatic/render`, {
+      method: "POST",
+      body: JSON.stringify(body || {}),
+    }),
+  listAnimaticRenders: (projectId: string) =>
+    request<AnimaticOverviewResponse>(`/api/v1/projects/${projectId}/animatic`),
+  getAnimaticRender: (projectId: string, renderId: string) =>
+    request<AnimaticRenderRecord>(`/api/v1/projects/${projectId}/animatic/${renderId}`),
+  probeVideoGate: (projectId: string) =>
+    request<{ allowed: boolean; message: string; video_path: string; cost_cny: number }>(
+      `/api/v1/projects/${projectId}/animatic/video-gate-probe`,
+      { method: "POST" }
+    ),
 };

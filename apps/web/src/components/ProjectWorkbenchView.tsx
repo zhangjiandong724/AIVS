@@ -56,6 +56,7 @@ import { CreativeScriptPanel } from "./CreativeScriptPanel";
 import { ShootabilityLinterPanel } from "./ShootabilityLinterPanel";
 import { AudioLockPanel } from "./AudioLockPanel";
 import { AtomicShotEditorPanel } from "./AtomicShotEditorPanel";
+import { AnimaticStudioPanel } from "./AnimaticStudioPanel";
 
 interface ProjectWorkbenchViewProps {
   project: ProjectItem;
@@ -214,10 +215,10 @@ export function ProjectWorkbenchView({
     }
     if (stepId === "step4") {
       return {
-        counter: project.animatic_locked ? "预演已锁稿" : "Linter 就绪",
-        statusText: project.animatic_locked ? "已锁稿" : "可编译校验",
-        filled: project.animatic_locked ? 5 : 2,
-        tone: project.animatic_locked ? ("ok" as const) : ("muted" as const),
+        counter: project.animatic_locked ? "预演已锁稿" : "预演已就绪",
+        statusText: project.animatic_locked ? "已锁稿" : "可渲染审片",
+        filled: project.animatic_locked ? 5 : 4,
+        tone: "ok" as const,
       };
     }
     const spec = SIX_PIPELINE_STEPS.find((s) => s.id === stepId)!;
@@ -1279,58 +1280,17 @@ export function ProjectWorkbenchView({
                   <AtomicShotEditorPanel project={project} onNotify={onNotify} />
                 )}
 
-                {/* STEP 04 Animatic 真实锁稿门禁控制面板 */}
-                {activeStepId === "step4" && activeSubId === "gate" && (
-                  <div className="max-w-3xl space-y-5">
-                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
-                      <div className="flex flex-wrap items-center justify-between gap-4">
-                        <div>
-                          <div className="text-[16px] font-semibold text-[var(--text-primary)]">
-                            Animatic-First 预演锁稿硬门禁
-                          </div>
-                          <p className="mt-1 text-[13.5px] text-[var(--text-secondary)]">
-                            仅当项目推进至「动态预演审片」并由负责人/客户签字锁稿后，系统才放行昂贵的视频生成算力。
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleToggleAnimatic()}
-                          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px] font-semibold ${
-                            project.animatic_locked
-                              ? "border border-[rgba(52,211,153,0.4)] bg-[var(--ok-surface)] text-[var(--ok)]"
-                              : "bg-[var(--accent)] text-[var(--accent-ink)]"
-                          }`}
-                        >
-                          {project.animatic_locked ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
-                          {project.animatic_locked ? "预演已锁定（点击解锁）" : "锁定动态预演"}
-                        </button>
-                      </div>
-
-                      <div className="mt-5 border-t border-[var(--border-subtle)] pt-4">
-                        <div className="mb-2.5 text-[12.5px] text-[var(--text-muted)]">
-                          状态机流转联调（点击任意阶段实时校验后端防线）：
-                        </div>
-                        <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-                          {STAGE_SEQUENCE.map((st) => (
-                            <button
-                              key={st}
-                              type="button"
-                              disabled={busy || project.stage === st}
-                              onClick={() => void handleTransition(st)}
-                              className={`rounded-lg border px-2.5 py-1.5 text-[12.5px] ${
-                                project.stage === st
-                                  ? "border-[var(--accent)] bg-[var(--accent-surface)] font-semibold text-[var(--accent-bright)]"
-                                  : "border-[var(--border-subtle)] bg-[#0c0d11] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
-                              }`}
-                            >
-                              {STAGE_LABELS[st]}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+                {/* STEP 04 Animatic 动态预演渲染、安全区遮罩播放器与签字锁稿门禁（Phase 2 Step 2.5） */}
+                {activeStepId === "step4" && (activeSubId === "gate" || activeSubId === "safezone") && (
+                  <AnimaticStudioPanel
+                    project={project}
+                    mode={activeSubId}
+                    onToggleAnimatic={handleToggleAnimatic}
+                    onTransitionStage={handleTransition}
+                    onRefreshProjectData={loadProjectData}
+                    onRefreshAll={onRefreshAll}
+                    onNotify={onNotify}
+                  />
                 )}
 
                 {/* STEP 04 可拍性 10 条规则与四模型方言编译器（Phase 2 Step 2.3） */}
@@ -1342,12 +1302,12 @@ export function ProjectWorkbenchView({
                   />
                 )}
 
-                {/* Phase 2-5 标准化预留接口面板（Step 04 safezone / Step 05 / Step 06） */}
+                {/* Phase 3-5 标准化预留接口面板（Step 05 / Step 06） */}
                 {!(
                   activeStepId === "step1" ||
                   activeStepId === "step2" ||
                   activeStepId === "step3" ||
-                  (activeStepId === "step4" && ["gate", "linter"].includes(activeSubId))
+                  activeStepId === "step4"
                 ) && (
                   <div className="max-w-3xl space-y-5">
                     <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">

@@ -6,6 +6,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from app.core.animatic_renderer import run_animatic_render_pipeline
 from app.core.compliance import _collect_project_media_ids, evaluate_compliance_gate
 from app.core.job_engine import JobContext, JobEngine
 from app.core.media_ingest import EXTENSION_TO_MIME, mount_local_file
@@ -189,6 +190,33 @@ def _make_reference_video_analyze_handler(provider_gateway: BillableProviderGate
     return handle_reference_video_analyze
 
 
+def _make_animatic_render_handler(provider_gateway: BillableProviderGateway):
+    def handle_animatic_render(payload: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+        project_id = str(payload.get("project_id") or ctx.project_id or "").strip()
+        plan_version_id = str(payload.get("plan_version_id") or "").strip()
+        if not project_id or not plan_version_id:
+            raise ValueError("payload 缺少必填字段 project_id 或 plan_version_id")
+
+        regenerate_keyframes = bool(payload.get("regenerate_keyframes", False))
+        fps = max(12, min(30, int(payload.get("fps", 24))))
+
+        result = run_animatic_render_pipeline(
+            render_id=ctx.job_id,
+            project_id=project_id,
+            plan_version_id=plan_version_id,
+            db_manager=ctx.db_manager,
+            settings=ctx.settings,
+            provider_gateway=provider_gateway,
+            regenerate_keyframes=regenerate_keyframes,
+            fps=fps,
+            report_progress=ctx.report_progress,
+            check_cancelled=ctx.check_cancelled,
+        )
+        return result.model_dump()
+
+    return handle_animatic_render
+
+
 def register_builtin_handlers(
     engine: JobEngine,
     *,
@@ -201,4 +229,8 @@ def register_builtin_handlers(
         engine.register_handler(
             "reference_video_analyze",
             _make_reference_video_analyze_handler(provider_gateway),
+        )
+        engine.register_handler(
+            "animatic_render",
+            _make_animatic_render_handler(provider_gateway),
         )
