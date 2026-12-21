@@ -1285,3 +1285,139 @@ export interface DualExportOverviewResponse {
   environment: DualExportEnvironmentItem;
   exports: DualExportRecordItem[];
 }
+
+export type QCIssueSeverity = "critical" | "warning" | "info";
+export type QCLayer =
+  | "hard_probe"
+  | "hard_safe_zone"
+  | "hard_audio"
+  | "hard_ocr_sharpness"
+  | "hard_compliance"
+  | "soft_vlm_anchor";
+export type QCReworkActionType =
+  | "regenerate_shot_takes"
+  | "fix_subtitle_safe_zone"
+  | "remix_three_track_audio"
+  | "rerender_master"
+  | "verify_media_license";
+
+export interface PlatformSafeZoneSpecItem {
+  platform: string;
+  label: string;
+  top_blocked_end: number;
+  bottom_blocked_start: number;
+  left_blocked_end: number;
+  right_blocked_start: number;
+  subtitle_y_start: number;
+  subtitle_y_end: number;
+  notes: string;
+}
+
+export interface QCIssueItem {
+  issue_id: string;
+  code: string;
+  layer: QCLayer;
+  severity: QCIssueSeverity;
+  shot_id: string | null;
+  shot_index: number | null;
+  clip_id: string | null;
+  title: string;
+  detail: string;
+  measured_value: string;
+  threshold: string;
+  recommended_action: QCReworkActionType;
+  auto_fixable: boolean;
+  rework_task_id: string | null;
+}
+
+export interface ShotQCScoreCardItem {
+  shot_id: string | null;
+  shot_index: number;
+  clip_id: string;
+  label: string;
+  source_kind: string;
+  duration_ms: number;
+  media_path: string | null;
+  black_frame_count: number;
+  black_duration_sec: number;
+  freeze_frame_count: number;
+  mean_luma: number;
+  p95_luma: number;
+  sharpness_score: number;
+  anchor_consistency_score: number;
+  visual_quality_score: number;
+  subtitle_clip_id: string | null;
+  subtitle_text: string | null;
+  subtitle_y_norm: number | null;
+  subtitle_safe_zone_ok: boolean;
+  overall_score: number;
+  status: "pass" | "warn" | "fail";
+  vlm_comment: string;
+  issue_ids: string[];
+}
+
+export interface AudioMasterQCSummaryItem {
+  checked: boolean;
+  audio_source: string;
+  integrated_lufs: number | null;
+  true_peak_dbtp: number | null;
+  lufs_within_spec: boolean;
+  true_peak_within_spec: boolean;
+  master_sync_verified: boolean | null;
+  master_black_frames: number;
+  passed: boolean;
+  note: string;
+}
+
+export interface QCReworkTaskItem {
+  task_id: string;
+  project_id: string;
+  report_id: string;
+  issue_id: string | null;
+  shot_id: string | null;
+  shot_index: number | null;
+  action: QCReworkActionType;
+  status: "completed" | "dispatched" | "queued_ticket";
+  job_id: string | null;
+  summary: string;
+  before_value: string | null;
+  after_value: string | null;
+  created_at: string;
+}
+
+export interface QCReportItem {
+  report_id: string;
+  project_id: string;
+  project_title: string;
+  target_platform: string;
+  platform_label: string;
+  safe_zone_spec: PlatformSafeZoneSpecItem;
+  overall_passed: boolean;
+  overall_score: number;
+  hard_gate_passed: boolean;
+  soft_vlm_score: number;
+  total_shots: number;
+  passed_shots: number;
+  warn_shots: number;
+  failed_shots: number;
+  critical_count: number;
+  warning_count: number;
+  audio_summary: AudioMasterQCSummaryItem;
+  ocr_engine: string;
+  vlm_engine: string;
+  issues: QCIssueItem[];
+  shots: ShotQCScoreCardItem[];
+  elapsed_ms: number;
+  created_at: string;
+}
+
+export interface QCOverviewResponse {
+  project_id: string;
+  project_title: string;
+  target_platform: string;
+  platform_label: string;
+  has_timeline_ir: boolean;
+  latest_report: QCReportItem | null;
+  history: QCReportItem[];
+  rework_tasks: QCReworkTaskItem[];
+}

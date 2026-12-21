@@ -64,6 +64,7 @@ import { Upscale4080Panel } from "./Upscale4080Panel";
 import { TimelineMixerPanel } from "./TimelineMixerPanel";
 import { MasterPackagingPanel } from "./MasterPackagingPanel";
 import { DualExportPanel } from "./DualExportPanel";
+import { DualLayerQcPanel } from "./DualLayerQcPanel";
 
 interface ProjectWorkbenchViewProps {
   project: ProjectItem;
@@ -1355,7 +1356,19 @@ export function ProjectWorkbenchView({
                   <DualExportPanel project={project} onNotify={onNotify} />
                 )}
 
-                {/* Phase 4.4-5 标准化预留接口面板（双层自动质检 / 客户审片） */}
+                {/* STEP 06 双层自动质检门禁 + 单镜局部返工补丁（Phase 4 Step 4.4 收官） */}
+                {activeStepId === "step6" && activeSubId === "qc" && (
+                  <DualLayerQcPanel
+                    project={project}
+                    onJumpToVideoFactory={() => {
+                      setActiveStepId("step5");
+                      setActiveSubId("takes");
+                    }}
+                    onNotify={onNotify}
+                  />
+                )}
+
+                {/* Phase 5 标准化预留接口面板（外部客户帧级审片门户 5.2） */}
                 {!(
                   activeStepId === "step1" ||
                   activeStepId === "step2" ||
@@ -1363,7 +1376,10 @@ export function ProjectWorkbenchView({
                   activeStepId === "step4" ||
                   activeStepId === "step5" ||
                   (activeStepId === "step6" &&
-                    (activeSubId === "timeline" || activeSubId === "masters" || activeSubId === "export"))
+                    (activeSubId === "timeline" ||
+                      activeSubId === "masters" ||
+                      activeSubId === "export" ||
+                      activeSubId === "qc"))
                 ) && (
                   <div className="max-w-3xl space-y-5">
                     <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">

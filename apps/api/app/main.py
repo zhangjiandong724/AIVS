@@ -18,7 +18,7 @@ from app.core.skills_store import SkillStore
 from app.core.vram_arbiter import VRAMLeaseManager
 from app.providers.billing import BillableProviderGateway
 from app.providers.registry import ProviderRegistry
-from app.routers import animatic, audio_shots, bible, exports, gpu_studio, health, jobs, masters, media, orders, plans, projects, providers, reference_analysis, series, skills, timeline, video_factory
+from app.routers import animatic, audio_shots, bible, exports, gpu_studio, health, jobs, masters, media, orders, plans, projects, providers, qc, reference_analysis, series, skills, timeline, video_factory
 from app.workers.builtin_handlers import register_builtin_handlers
 
 
@@ -122,6 +122,7 @@ def create_app(settings: Settings | None = None, *, auto_recover_jobs: bool = Tr
     app.include_router(timeline.router)
     app.include_router(masters.router)
     app.include_router(exports.router)
+    app.include_router(qc.router)
 
     return app
 

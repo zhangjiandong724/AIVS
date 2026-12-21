@@ -57,6 +57,10 @@ import type {
   MasterAspectRatio,
   MasterPackagingOverviewResponse,
   PackagingTemplateId,
+  QCOverviewResponse,
+  QCReportItem,
+  QCReworkActionType,
+  QCReworkTaskItem,
   ReframeStrategy,
   SfxPresetId,
   TimelineOverviewResponse,
@@ -840,4 +844,42 @@ export const api = {
       `/api/v1/projects/${projectId}/exports/${exportId}/open-folder`,
       { method: "POST" }
     ),
+
+  // Phase 4 Step 4.4: Dual-Layer Auto QC Gate & Shot-Level One-Click Rework
+  getQcOverview: (projectId: string) =>
+    request<QCOverviewResponse>(`/api/v1/projects/${projectId}/qc`),
+  runDualLayerQc: (projectId: string, body?: { refresh_timeline_if_missing?: boolean }) =>
+    request<QCReportItem>(`/api/v1/projects/${projectId}/qc/run`, {
+      method: "POST",
+      body: JSON.stringify(body || { refresh_timeline_if_missing: true }),
+    }),
+  executeQcRework: (
+    projectId: string,
+    body: {
+      report_id?: string;
+      issue_id?: string;
+      shot_id?: string;
+      action?: QCReworkActionType;
+      dispatch_live_job?: boolean;
+    }
+  ) =>
+    request<QCReworkTaskItem>(`/api/v1/projects/${projectId}/qc/rework`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  patchSubtitlePosition: (
+    projectId: string,
+    body: { shot_id?: string; clip_id?: string; safe_zone_y_norm: number }
+  ) =>
+    request<{
+      project_id: string;
+      clip_id: string;
+      shot_id: string | null;
+      text: string | null;
+      before_y_norm: number | null;
+      after_y_norm: number;
+    }>(`/api/v1/projects/${projectId}/qc/subtitle-position`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
 };
