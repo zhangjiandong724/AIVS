@@ -716,4 +716,17 @@ export const api = {
     }),
   timelineMasterDownloadUrl: (projectId: string, mediaId: string) =>
     `${API_BASE}/api/v1/projects/${projectId}/timeline/mix-master/${mediaId}/download`,
+  playTimelineAudioLocal: (
+    projectId: string,
+    mediaId: string,
+    mode: "speaker" | "system_app" = "speaker"
+  ) =>
+    request<{ ok: boolean; media_id: string; original_name: string; mode: string; message: string }>(
+      `/api/v1/projects/${projectId}/timeline/audio/${mediaId}/play-local`,
+      { method: "POST", body: JSON.stringify({ mode }) }
+    ),
+  stopTimelineAudioLocal: (projectId: string) =>
+    request<{ ok: boolean; message: string }>(`/api/v1/projects/${projectId}/timeline/audio/stop-local`, {
+      method: "POST",
+    }),
 };

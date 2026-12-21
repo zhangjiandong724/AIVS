@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   CheckCircle2,
   Download,
+  ExternalLink,
   Film,
   Layers,
   Music,
@@ -14,6 +15,7 @@ import {
   ShieldCheck,
   Sliders,
   Sparkles,
+  Square,
   Trash2,
   Volume2,
   Waves,
@@ -88,6 +90,102 @@ export function TimelineMixerPanel({
   const [mixJobId, setMixJobId] = useState<string | null>(null);
   const [mixProgress, setMixProgress] = useState(0);
   const [mixStatusText, setMixStatusText] = useState("");
+
+  // 本机声卡直出试听 & Web Audio 实时电平表状态
+  const [localPlayingId, setLocalPlayingId] = useState<string | null>(null);
+  const [audioLevels, setAudioLevels] = useState<number[]>([8, 12, 10, 14, 11, 16, 13, 10, 14, 12, 9, 13, 11, 8, 10, 7]);
+  const [meterActive, setMeterActive] = useState(false);
+  const masterAudioRef = useRef<HTMLAudioElement | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const connectedElRef = useRef<HTMLAudioElement | null>(null);
+  const rafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => undefined);
+      }
+    };
+  }, []);
+
+  const startMasterMeter = useCallback(() => {
+    const el = masterAudioRef.current;
+    if (!el) return;
+    setMeterActive(true);
+    try {
+      if (!audioCtxRef.current || connectedElRef.current !== el) {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const ctx = new AudioCtx();
+        const src = ctx.createMediaElementSource(el);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 64;
+        src.connect(analyser);
+        analyser.connect(ctx.destination);
+        audioCtxRef.current = ctx;
+        analyserRef.current = analyser;
+        connectedElRef.current = el;
+      }
+      if (audioCtxRef.current.state === "suspended") {
+        void audioCtxRef.current.resume().catch(() => undefined);
+      }
+      const analyser = analyserRef.current;
+      if (!analyser) return;
+      const bins = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        if (!masterAudioRef.current || masterAudioRef.current.paused || masterAudioRef.current.ended) {
+          setMeterActive(false);
+          return;
+        }
+        analyser.getByteFrequencyData(bins);
+        const nextBars: number[] = [];
+        for (let i = 0; i < 16; i++) {
+          const val = bins[i] ?? 0;
+          nextBars.push(Math.max(8, Math.min(100, Math.round((val / 255) * 100))));
+        }
+        setAudioLevels(nextBars);
+        rafRef.current = window.requestAnimationFrame(tick);
+      };
+      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = window.requestAnimationFrame(tick);
+    } catch {
+      // 浏览器策略限制时仍保持正常播放
+    }
+  }, []);
+
+  const stopMasterMeter = useCallback(() => {
+    setMeterActive(false);
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    setAudioLevels([8, 12, 10, 14, 11, 16, 13, 10, 14, 12, 9, 13, 11, 8, 10, 7]);
+  }, []);
+
+  const handlePlayLocalSpeaker = async (mediaId: string, label: string, mode: "speaker" | "system_app" = "speaker") => {
+    try {
+      const res = await api.playTimelineAudioLocal(project.id, mediaId, mode);
+      if (mode === "speaker" && res.ok) {
+        setLocalPlayingId(mediaId);
+      }
+      onNotify(res.message || `正在本机播放「${label}」`, "ok");
+    } catch (err) {
+      onNotify(err instanceof ApiClientError ? err.message : "调用本机声卡播放失败", "error");
+    }
+  };
+
+  const handleStopLocalSpeaker = async () => {
+    try {
+      await api.stopTimelineAudioLocal(project.id);
+      setLocalPlayingId(null);
+      onNotify("已停止本机物理扬声器播放", "info");
+    } catch (err) {
+      onNotify(err instanceof ApiClientError ? err.message : "停止本机播放失败", "error");
+    }
+  };
 
   const loadTimeline = useCallback(async () => {
     setLoading(true);
@@ -757,30 +855,115 @@ export function TimelineMixerPanel({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[#121318] p-3">
-                <div className="mb-1.5 flex items-center justify-between text-[12px]">
-                  <span className="font-medium text-[var(--accent-bright)]">
+              <div className="rounded-xl border border-[var(--accent-border)] bg-[#121318] p-3.5">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                  <span className="font-semibold text-[var(--accent-bright)]">
                     <Volume2 className="mr-1 inline h-3.5 w-3.5" />
-                    最终三轨母带（48kHz 立体声 · {formatBytes(report.size_bytes)}）
+                    最终三轨母带（48kHz 立体声 · {formatBytes(report.size_bytes)} · {formatMs(report.duration_ms)}）
                   </span>
-                  <span className="tabular text-[11px] text-[var(--text-muted)]">
-                    {formatMs(report.duration_ms)}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {localPlayingId === report.mix_media_id ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleStopLocalSpeaker()}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-400/45 bg-red-500/20 px-2.5 py-1 text-[11.5px] font-semibold text-red-200 hover:bg-red-500/30"
+                      >
+                        <Square className="h-3 w-3 fill-current" />
+                        停止本机发声
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handlePlayLocalSpeaker(report.mix_media_id, "最终三轨母带", "speaker")}
+                        className="pill-mercury inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11.5px] font-semibold"
+                      >
+                        <Volume2 className="h-3.5 w-3.5" />
+                        本机扬声器直听母带
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handlePlayLocalSpeaker(report.mix_media_id, "最终三轨母带", "system_app")}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[#0c0d10] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      title="使用 Windows 系统默认播放器打开"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      系统播放器
+                    </button>
+                  </div>
+                </div>
+
+                {/* Web Audio 16 频段实时响度电平表 */}
+                <div className="mb-2 flex h-7 items-end gap-1 rounded-lg border border-[var(--border-subtle)] bg-[#08090c] px-2.5 py-1">
+                  {audioLevels.map((lvl, idx) => (
+                    <div
+                      key={idx}
+                      className="flex-1 rounded-sm transition-all duration-75"
+                      style={{
+                        height: `${lvl}%`,
+                        background:
+                          lvl > 82
+                            ? "#F87171"
+                            : lvl > 55
+                              ? "#F2C94C"
+                              : meterActive
+                                ? "#34D399"
+                                : "rgba(148,163,184,0.35)",
+                      }}
+                    />
+                  ))}
+                  <span className="ml-2 shrink-0 text-[10.5px] text-[var(--text-muted)]">
+                    {meterActive ? "信号输出中" : "实时 VU 表"}
                   </span>
                 </div>
+
                 <audio
+                  ref={masterAudioRef}
                   controls
+                  crossOrigin="anonymous"
+                  preload="metadata"
+                  onPlay={startMasterMeter}
+                  onPause={stopMasterMeter}
+                  onEnded={stopMasterMeter}
                   src={mediaAbsoluteUrl(report.mix_stream_url) || undefined}
                   className="h-9 w-full"
                 />
+
+                <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                  提示：IDE 右侧内置预览窗默认屏蔽系统音频输出（静音沙箱）；请点击上方「本机扬声器直听母带」即刻通过电脑声卡试听，或在 Chrome/Edge 打开 <code className="text-[var(--accent-bright)]">http://127.0.0.1:3000</code>。
+                </p>
               </div>
 
-              {a1Clip?.stream_url && (
+              {a1Clip?.stream_url && a1Clip.media_id && (
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[#121318] p-3">
-                  <div className="mb-1.5 text-[11.5px] text-[var(--text-muted)]">
-                    对照：A1 原始人声干声（无拟音、无 BGM 闪避）
+                  <div className="mb-1.5 flex items-center justify-between gap-2 text-[11.5px]">
+                    <span className="text-[var(--text-muted)]">
+                      对照：A1 原始人声干声（无拟音、无 BGM 闪避）
+                    </span>
+                    {localPlayingId === a1Clip.media_id ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleStopLocalSpeaker()}
+                        className="inline-flex items-center gap-1 rounded-md border border-red-400/40 bg-red-500/15 px-2 py-0.5 text-[11px] text-red-200"
+                      >
+                        <Square className="h-2.5 w-2.5 fill-current" />
+                        停止干声
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handlePlayLocalSpeaker(a1Clip.media_id!, "A1 原始人声干声", "speaker")}
+                        className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[#0c0d10] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--accent-bright)]"
+                      >
+                        <Volume2 className="h-3 w-3" />
+                        本机直听 A/B 对照
+                      </button>
+                    )}
                   </div>
                   <audio
                     controls
+                    crossOrigin="anonymous"
+                    preload="metadata"
                     src={mediaAbsoluteUrl(a1Clip.stream_url) || undefined}
                     className="h-9 w-full"
                   />

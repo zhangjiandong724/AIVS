@@ -215,3 +215,25 @@ def test_phase4_step41_timeline_ir_sidechain_and_two_pass_14lufs_master(client, 
     assert dl.status_code == 200
     assert dl.headers["content-type"].startswith("audio/wav")
     assert len(dl.content) == mf.size_bytes
+
+    # 7. 验证本机声卡直出试听接口（合法音频 dry_run 放行 + 非音频图片返回 409 红队拦截）
+    play_ok = client.post(
+        f"/api/v1/projects/{pid}/timeline/audio/{mix_media_id}/play-local",
+        json={"mode": "speaker", "dry_run": True},
+    )
+    assert play_ok.status_code == 200, play_ok.text
+    assert play_ok.json()["ok"] is True
+
+    play_img_blocked = client.post(
+        f"/api/v1/projects/{pid}/timeline/audio/{m_img}/play-local",
+        json={"mode": "speaker", "dry_run": True},
+    )
+    assert play_img_blocked.status_code == 409, play_img_blocked.text
+
+    # 验证 CORS 头在跨源 AudioContext(crossOrigin="anonymous") 下正确下发
+    stream_cors = client.get(
+        f"/api/v1/media/{mix_media_id}/stream",
+        headers={"Origin": "http://127.0.0.1:3000", "Range": "bytes=0-1023"},
+    )
+    assert stream_cors.status_code == 206
+    assert stream_cors.headers.get("access-control-allow-origin") == "http://127.0.0.1:3000"

@@ -71,7 +71,19 @@
 
 ---
 
-## 四、遗留局限与风险披露
+## 四、Rev.2 试听无声根因自检与彻底修复记录
+
+- **问题反馈**：用户在右侧 IDE 内置预览窗点击「最终三轨母带（48kHz 立体声 · 7.11 MB）」播放进度条前进但听不到声音。
+- **全链路穿透根因定位**：
+  1. 实测物理 WAV（`48000 Hz / 2ch / 38.808s / peak=0.8435 / RMS=-17.63 dBFS / -14.30 LUFS / TP=-1.30 dBTP`）与 HTTP Range `206 Partial Content` 流均饱满正常；
+  2. 真正根因是 **Antigravity IDE 内置预览 WebView 沙箱默认屏蔽扬声器音频输出**，而前端初版未接入 Web Audio 实时频谱电平表与本机声卡直出通道，且 `<audio>` 未配置 `crossOrigin="anonymous"`。
+- **彻底修复方案**：
+  1. 新增后端安全本机声卡直出接口 `POST /api/v1/projects/{pid}/timeline/audio/{media_id}/play-local`（Windows `winsound.PlaySound` 异步直推物理声卡，零弹窗穿透 IDE 静音沙箱，仅放行已入库 `audio/*`，非音频返回 `409`）与 `POST /audio/stop-local`；
+  2. 前端 `TimelineMixerPanel` 接入 **Web Audio API 16 频段实时 VU 电平表**、`<audio crossOrigin="anonymous" preload="metadata">` 以及一键 **「本机扬声器直听母带」 / 「停止本机发声」 / 「系统播放器」 / 「本机直听 A/B 对照（A1 干声）」** 按钮。
+
+---
+
+## 五、遗留局限与风险披露
 
 1. **视频轨成片渲染与剪映/OTIO 导出在后续步衔接**：本步聚焦权威 6 轨 Timeline IR 数据骨架与三轨广播级音频母带；`V2` 卖点卡/尾版动效渲染与 `9:16 / 16:9 / 1:1` 视频压制将在 **Step 4.2** 落地，剪映专业版草稿 & OTIO/FCPXML 双导出将在 **Step 4.3** 直接消费本步 JSON IR。
 2. **内置预览浏览器静音提示**：IDE 内置预览窗默认静音，如需亲耳试听 `-14.30 LUFS` 侧链闪避母带与干声对比，请点击「下载 48kHz WAV」或在系统 Chrome/Edge 打开 `http://127.0.0.1:3000`。

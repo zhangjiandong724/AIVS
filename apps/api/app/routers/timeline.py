@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import os
+import sys
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, status
 from fastapi.responses import FileResponse
@@ -10,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.compliance import evaluate_compliance_gate
-from app.core.errors import NotFoundError
+from app.core.errors import ConflictError, NotFoundError
 from app.core.job_engine import JobEngine
 from app.core.timeline_mixer import (
     AIVSTimelineIR,
@@ -46,6 +48,11 @@ class AddSfxClipRequest(BaseModel):
     preset_id: SfxPresetId
     timeline_start_ms: int = Field(default=0, ge=0)
     label: str | None = Field(default=None, max_length=120)
+
+
+class LocalAudioPlayRequest(BaseModel):
+    mode: Literal["speaker", "system_app"] = "speaker"
+    dry_run: bool = False
 
 
 def _get_project_or_404(db: Session, project_id: str) -> Project:
@@ -273,3 +280,81 @@ def download_mixed_audio_master(
         media_type="audio/wav",
         filename=mf.original_name or f"aivs_master_14lufs_{media_id[:8]}.wav",
     )
+
+
+@router.post(
+    "/audio/{media_id}/play-local",
+    summary="通过本机 Windows 物理声卡直出试听音频母带（穿透 IDE 内置预览窗静音沙箱）",
+)
+def play_audio_on_local_speaker(
+    project_id: str,
+    media_id: str,
+    payload: LocalAudioPlayRequest | None = None,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    _get_project_or_404(db, project_id)
+    mf = db.get(MediaFile, media_id)
+    if not mf or not Path(mf.abs_path).is_file():
+        raise NotFoundError("音频文件", media_id)
+    if not mf.mime_type.startswith("audio/"):
+        raise ConflictError("仅允许对已入库的 audio/* 媒体文件执行本机声卡直出试听。")
+
+    req = payload or LocalAudioPlayRequest()
+    abs_path = Path(mf.abs_path).resolve()
+
+    if req.dry_run:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "media_id": mf.id,
+            "original_name": mf.original_name,
+            "mode": req.mode,
+            "message": "本机声卡试听校验通过（dry_run）",
+        }
+
+    if sys.platform == "win32":
+        if req.mode == "system_app":
+            os.startfile(str(abs_path))  # type: ignore[attr-defined]
+            return {
+                "ok": True,
+                "media_id": mf.id,
+                "original_name": mf.original_name,
+                "mode": "system_app",
+                "message": f"已调用 Windows 默认音频播放器打开「{mf.original_name}」",
+            }
+        import winsound
+
+        # 先清空可能残留的播放任务，再异步推送至本机默认物理声卡
+        winsound.PlaySound(None, 0)
+        winsound.PlaySound(str(abs_path), winsound.SND_FILENAME | winsound.SND_ASYNC)
+        return {
+            "ok": True,
+            "media_id": mf.id,
+            "original_name": mf.original_name,
+            "mode": "speaker",
+            "message": f"正在通过本机物理扬声器直出播放「{mf.original_name}」",
+        }
+
+    return {
+        "ok": False,
+        "media_id": mf.id,
+        "original_name": mf.original_name,
+        "mode": req.mode,
+        "message": "当前非 Windows 桌面环境，请下载 WAV 或在系统浏览器中播放。",
+    }
+
+
+@router.post(
+    "/audio/stop-local",
+    summary="立即停止本机物理声卡音频直出播放",
+)
+def stop_audio_on_local_speaker(
+    project_id: str,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    _get_project_or_404(db, project_id)
+    if sys.platform == "win32":
+        import winsound
+
+        winsound.PlaySound(None, 0)
+    return {"ok": True, "message": "已停止本机物理扬声器音频播放"}
