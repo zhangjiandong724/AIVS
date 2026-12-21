@@ -60,6 +60,7 @@ import { AnimaticStudioPanel } from "./AnimaticStudioPanel";
 import { VramComfyStudioPanel } from "./VramComfyStudioPanel";
 import { VideoFactoryPanel } from "./VideoFactoryPanel";
 import { BudgetBreakerPanel } from "./BudgetBreakerPanel";
+import { Upscale4080Panel } from "./Upscale4080Panel";
 
 interface ProjectWorkbenchViewProps {
   project: ProjectItem;
@@ -1318,14 +1319,23 @@ export function ProjectWorkbenchView({
                   />
                 )}
 
-                {/* Phase 3.4-5 标准化预留接口面板（4080 4K 升格 / Step 06） */}
+                {/* STEP 05 本地 RTX 4080 电影级 4K/60fps/LUT 升格工厂（Phase 3 Step 3.4 收官） */}
+                {activeStepId === "step5" && activeSubId === "upscale" && (
+                  <Upscale4080Panel
+                    project={project}
+                    onJumpToTakes={() => setActiveSubId("takes")}
+                    onRefreshAll={onRefreshAll}
+                    onNotify={onNotify}
+                  />
+                )}
+
+                {/* Phase 4-5 标准化预留接口面板（Step 06 剪辑与交付） */}
                 {!(
                   activeStepId === "step1" ||
                   activeStepId === "step2" ||
                   activeStepId === "step3" ||
                   activeStepId === "step4" ||
-                  (activeStepId === "step5" &&
-                    (activeSubId === "vram_comfy" || activeSubId === "takes" || activeSubId === "frames"))
+                  activeStepId === "step5"
                 ) && (
                   <div className="max-w-3xl space-y-5">
                     <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">

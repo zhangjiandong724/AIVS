@@ -1,14 +1,24 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.budget import BudgetReservationRegistry, assert_within_budget_cap
 from app.core.errors import AnimaticNotLockedError, NotFoundError
 from app.core.job_engine import JobEngine
+from app.core.upscale_4080 import (
+    InterpMode,
+    LutPresetId,
+    UpscaleCodec,
+    UpscaleFactoryOverviewResponse,
+    build_upscale_factory_overview,
+    validate_upscale_targets,
+)
 from app.core.video_factory import (
     VideoFactoryOverviewResponse,
     VideoTier,
@@ -17,13 +27,15 @@ from app.core.video_factory import (
     select_shot_take,
     update_shot_anchor_frames,
 )
+from app.core.vram_arbiter import VRAMLeaseManager
 from app.deps import (
     get_db,
     get_job_engine,
     get_provider_registry,
     get_reservation_registry_dep,
+    get_vram_arbiter,
 )
-from app.models.domain import PlanVersion, Project, Shot
+from app.models.domain import MediaFile, PlanVersion, Project, Shot
 from app.providers.registry import ProviderRegistry
 
 router = APIRouter(prefix="/api/v1/projects/{project_id}", tags=["video-factory"])
@@ -44,6 +56,17 @@ class GenerateShotTakesRequest(BaseModel):
 
 class MarkTakeWasteRequest(BaseModel):
     wasted: bool = True
+
+
+class SubmitUpscale4080Request(BaseModel):
+    take_ids: list[str] | None = None
+    lut_preset: LutPresetId = "obsidian_gold_cinema"
+    target_fps: int = Field(default=60, ge=24, le=60)
+    interp_mode: InterpMode = "mci_optical_flow"
+    grain_strength: int = Field(default=4, ge=0, le=12)
+    cas_strength: float = Field(default=0.28, ge=0.0, le=0.6)
+    codec: UpscaleCodec = "h264_nvenc"
+    force_rerun: bool = False
 
 
 def _get_project_or_404(db: Session, project_id: str) -> Project:
@@ -210,4 +233,90 @@ def toggle_take_waste(
         video_provider=vid_adapter.provider_name,
         video_model=vid_adapter.model_name,
         video_is_mock=vid_adapter.is_mock,
+    )
+
+
+# ============================================================================
+# Phase 3 Step 3.4：本地 RTX 4080 电影级 4K/60fps/LUT 升格工厂（边际云费 ¥0.00）
+# ============================================================================
+@router.get(
+    "/upscale-4080",
+    response_model=UpscaleFactoryOverviewResponse,
+    summary="获取本地 RTX 4080 4K/60fps/LUT 升格工厂总览、硬件能力与已定稿镜头升格对照表",
+)
+def get_upscale_4080_overview(
+    project_id: str,
+    db: Session = Depends(get_db),
+    vram_arbiter: VRAMLeaseManager = Depends(get_vram_arbiter),
+) -> UpscaleFactoryOverviewResponse:
+    project = _get_project_or_404(db, project_id)
+    return build_upscale_factory_overview(
+        db,
+        project=project,
+        settings=vram_arbiter.settings,
+        vram_arbiter=vram_arbiter,
+    )
+
+
+@router.post(
+    "/upscale-4080",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="提交本地 RTX 4080 独占 4K 超分 + 60fps 光流补帧 + 全局电影 LUT 批处理任务（¥0 云费）",
+)
+def submit_upscale_4080_batch(
+    project_id: str,
+    payload: SubmitUpscale4080Request,
+    db: Session = Depends(get_db),
+    job_engine: JobEngine = Depends(get_job_engine),
+) -> dict[str, Any]:
+    # 前置红队硬校验：必须已锁 Animatic 且目标 Take 必须已星标定稿，严防空烧显卡
+    project, bundles = validate_upscale_targets(db, project_id=project_id, take_ids=payload.take_ids)
+
+    job = job_engine.enqueue(
+        job_type="upscale_4080_factory",
+        project_id=project.id,
+        requires_local_gpu=True,
+        payload={
+            "project_id": project.id,
+            "take_ids": payload.take_ids,
+            "lut_preset": payload.lut_preset,
+            "target_fps": payload.target_fps,
+            "interp_mode": payload.interp_mode,
+            "grain_strength": payload.grain_strength,
+            "cas_strength": payload.cas_strength,
+            "codec": payload.codec,
+            "force_rerun": payload.force_rerun,
+        },
+        max_retries=0,
+    )
+    return {
+        "job_id": job.id,
+        "status": job.status,
+        "project_id": project.id,
+        "target_take_count": len(bundles),
+        "lut_preset": payload.lut_preset,
+        "target_fps": payload.target_fps,
+        "requires_local_gpu": True,
+        "marginal_cloud_cost_cny": 0.0,
+        "sse_url": f"/api/v1/jobs/events?job_id={job.id}",
+    }
+
+
+@router.get(
+    "/upscale-4080/{media_id}/download",
+    summary="下载本地 4080 升格生成的 4K 60fps 电影级 MP4 文件",
+)
+def download_upscaled_4k_video(
+    project_id: str,
+    media_id: str,
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    _get_project_or_404(db, project_id)
+    mf = db.get(MediaFile, media_id)
+    if not mf or not Path(mf.abs_path).is_file():
+        raise NotFoundError("4K 升格视频文件", media_id)
+    return FileResponse(
+        path=mf.abs_path,
+        media_type="video/mp4",
+        filename=mf.original_name or f"aivs_4k60_{media_id[:8]}.mp4",
     )

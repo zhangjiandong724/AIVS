@@ -949,3 +949,94 @@ export interface BudgetCircuitBreakerReport {
   } | null;
   overrides: BudgetOverrideRecordItem[];
 }
+
+export type LutPresetId =
+  | "obsidian_gold_cinema"
+  | "kodak_2383_warm"
+  | "teal_orange_blockbuster"
+  | "clean_neutral_commercial";
+
+export type UpscaleInterpMode = "mci_optical_flow" | "blend_smooth";
+export type UpscaleCodec = "h264_nvenc" | "hevc_nvenc";
+
+export interface CinemaLutPresetItem {
+  id: LutPresetId;
+  label: string;
+  subtitle: string;
+  palette_hex: string[];
+  default_grain: number;
+  default_cas: number;
+}
+
+export interface UpscaleCapabilitiesItem {
+  ffmpeg_available: boolean;
+  ffmpeg_path: string | null;
+  h264_nvenc_available: boolean;
+  hevc_nvenc_available: boolean;
+  realesrgan_cli_available: boolean;
+  rife_cli_available: boolean;
+  active_upscale_engine: string;
+  active_interp_engine: string;
+  active_encoder: string;
+  gpu_name: string;
+  gpu_vram_free_gb: number;
+  gpu_vram_total_gb: number;
+  gpu_safe_cap_gb: number;
+}
+
+export interface UpscaleTakeItem {
+  shot_id: string;
+  order_index: number;
+  beat_label: string;
+  shot_size: string;
+  camera_motion: string;
+  duration_ms: number;
+  selected_take_id: string | null;
+  take_no: number | null;
+  provider: string | null;
+  model_name: string | null;
+  tier: string | null;
+  raw_media_id: string | null;
+  raw_stream_url: string | null;
+  raw_width: number | null;
+  raw_height: number | null;
+  raw_fps: number | null;
+  raw_duration_ms: number | null;
+  raw_size_bytes: number | null;
+  upscaled_media_id: string | null;
+  upscaled_stream_url: string | null;
+  upscaled_download_url: string | null;
+  upscaled_width: number | null;
+  upscaled_height: number | null;
+  upscaled_fps: number | null;
+  upscaled_duration_ms: number | null;
+  upscaled_size_bytes: number | null;
+  upscaled_bitrate_mbps: number | null;
+  upscaled_codec: string | null;
+  lut_preset: string | null;
+  lut_label: string | null;
+  grain_strength: number | null;
+  cas_strength: number | null;
+  upscale_engine: string | null;
+  interp_engine: string | null;
+  black_frame_count: number | null;
+  ffprobe_verified: boolean;
+  marginal_cloud_cost_cny: number;
+  estimated_cloud_savings_cny: number;
+  upscaled_at: string | null;
+}
+
+export interface UpscaleFactoryOverviewResponse {
+  project_id: string;
+  aspect_ratio: string;
+  animatic_locked: boolean;
+  active_plan_version_id: string | null;
+  capabilities: UpscaleCapabilitiesItem;
+  lut_presets: CinemaLutPresetItem[];
+  total_shots: number;
+  selected_shots_count: number;
+  upscaled_shots_count: number;
+  marginal_cloud_cost_cny: number;
+  estimated_total_cloud_savings_cny: number;
+  items: UpscaleTakeItem[];
+}

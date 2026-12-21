@@ -12,6 +12,7 @@ from app.core.compliance import _collect_project_media_ids, evaluate_compliance_
 from app.core.job_engine import JobContext, JobEngine
 from app.core.media_ingest import EXTENSION_TO_MIME, mount_local_file
 from app.core.reference_analyzer import run_reference_video_analysis
+from app.core.upscale_4080 import run_upscale_4080_batch_pipeline
 from app.core.video_factory import run_multi_take_generation_pipeline
 from app.core.vram_arbiter import VRAMLeaseManager
 from app.models.domain import MediaFile, Project, Shot, utc_now_iso
@@ -382,6 +383,46 @@ def _make_shot_takes_generate_handler(provider_gateway: BillableProviderGateway)
     return handle_shot_takes_generate
 
 
+def _make_upscale_4080_factory_handler(vram_arbiter: VRAMLeaseManager):
+    def handle_upscale_4080_factory(payload: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+        project_id = str(payload.get("project_id") or ctx.project_id or "").strip()
+        if not project_id:
+            raise ValueError("payload 缺少必填字段 project_id")
+        raw_take_ids = payload.get("take_ids")
+        take_ids = [str(x) for x in raw_take_ids] if isinstance(raw_take_ids, list) and raw_take_ids else None
+        lut_preset = str(payload.get("lut_preset") or "obsidian_gold_cinema")
+        target_fps = int(payload.get("target_fps", 60))
+        interp_mode = str(payload.get("interp_mode") or "mci_optical_flow")
+        if interp_mode not in ("mci_optical_flow", "blend_smooth"):
+            interp_mode = "mci_optical_flow"
+        grain_strength = int(payload.get("grain_strength", 4))
+        cas_strength = float(payload.get("cas_strength", 0.28))
+        codec = str(payload.get("codec") or "h264_nvenc")
+        if codec not in ("h264_nvenc", "hevc_nvenc"):
+            codec = "h264_nvenc"
+        force_rerun = bool(payload.get("force_rerun", False))
+
+        return run_upscale_4080_batch_pipeline(
+            job_id=ctx.job_id,
+            project_id=project_id,
+            take_ids=take_ids,
+            lut_preset=lut_preset,  # type: ignore[arg-type]
+            target_fps=target_fps,
+            interp_mode=interp_mode,  # type: ignore[arg-type]
+            grain_strength=grain_strength,
+            cas_strength=cas_strength,
+            codec=codec,  # type: ignore[arg-type]
+            force_rerun=force_rerun,
+            db_manager=ctx.db_manager,
+            settings=ctx.settings,
+            vram_arbiter=vram_arbiter,
+            report_progress=ctx.report_progress,
+            check_cancelled=ctx.check_cancelled,
+        )
+
+    return handle_upscale_4080_factory
+
+
 def register_builtin_handlers(
     engine: JobEngine,
     *,
@@ -412,4 +453,8 @@ def register_builtin_handlers(
         engine.register_handler(
             "vram_stress_workload",
             _make_vram_stress_workload_handler(vram_arbiter),
+        )
+        engine.register_handler(
+            "upscale_4080_factory",
+            _make_upscale_4080_factory_handler(vram_arbiter),
         )

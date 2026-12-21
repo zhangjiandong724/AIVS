@@ -47,6 +47,10 @@ import type {
   SkillsListResponse,
   StrategistDiagnosis,
   TargetPlatform,
+  LutPresetId,
+  UpscaleCodec,
+  UpscaleFactoryOverviewResponse,
+  UpscaleInterpMode,
 } from "./types";
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://127.0.0.1:8000";
@@ -636,4 +640,37 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body || { simulated_cap_cny: 1.0, probe_video_cost_cny: 1.2 }),
     }),
+
+  // Phase 3 Step 3.4: Local RTX 4080 4K/60fps/LUT Upscale Factory (¥0.00 Cloud Cost)
+  getUpscale4080: (projectId: string) =>
+    request<UpscaleFactoryOverviewResponse>(`/api/v1/projects/${projectId}/upscale-4080`),
+  submitUpscale4080: (
+    projectId: string,
+    body: {
+      take_ids?: string[] | null;
+      lut_preset?: LutPresetId;
+      target_fps?: number;
+      interp_mode?: UpscaleInterpMode;
+      grain_strength?: number;
+      cas_strength?: number;
+      codec?: UpscaleCodec;
+      force_rerun?: boolean;
+    }
+  ) =>
+    request<{
+      job_id: string;
+      status: string;
+      project_id: string;
+      target_take_count: number;
+      lut_preset: LutPresetId;
+      target_fps: number;
+      requires_local_gpu: boolean;
+      marginal_cloud_cost_cny: number;
+      sse_url: string;
+    }>(`/api/v1/projects/${projectId}/upscale-4080`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  upscaleDownloadUrl: (projectId: string, mediaId: string) =>
+    `${API_BASE}/api/v1/projects/${projectId}/upscale-4080/${mediaId}/download`,
 };
