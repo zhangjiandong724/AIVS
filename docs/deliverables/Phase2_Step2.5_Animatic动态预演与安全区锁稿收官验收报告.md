@@ -3,7 +3,7 @@
 > **交付日期**：2026-12-20  
 > **对应里程碑**：Phase 2 · Step 2.5（Phase 2 收官步 · 全案首个可直接对外谈单收定金的完整闭环里程碑）  
 > **后端版本**：`2.0.0-alpha.10`  
-> **状态**：✅ **Phase 2 全部 5 条量化验收红线 100% 实测达标（45/45 自动化测试 + RTX 4080 NVENC 5.69s 渲染 60s 全片 + 零黑帧 + 右侧实机审片验证）— 待项目负责人终审（PASS / REVISE）**
+> **状态**：✅ **Rev.2 出片方案彻底重构完成（46/46 自动化测试 + 微软神经网络免费立体声中文男声 `edge-tts` + 云端 Gemini/Token6688 多协议生图 + 8K 商业摄影实拍分镜组 + 3.43s NVENC 出片 + 实时音频电平表与一键下载 MP4）— 待项目负责人终审（PASS / REVISE）**
 
 ---
 
@@ -51,6 +51,14 @@
   - **画面根治**：旧版测试锚图导致 16 帧全部复制同一张纯橙色图（`27996 B`）肉眼看似静止；现已升级为 **6 套电影厂暗黑调色板轮换 + 三分线网格 + 微软雅黑中文场记头（`SHOT #XX | 景别 | 运镜`）+ 动态偏移立体构图与分镜描述**，每镜视觉截然不同、Ken Burns 运镜动感清晰；
   - **播控条防遮挡**：Safe Zone 遮罩底部留出 `48px` 不再遮挡原生 `<video>` 播放/音量按钮；
   - **回归验证**：`python -m pytest -q` → **`45/45 PASS`（`24.83s`）**，前端 `typecheck + build` **`0` 错误**，并已为「极光旗舰咖啡机」实时重算产出新版 `43.08s` 真人中文配音 + 14 镜电影故事板 Animatic MP4（耗时仅 **`4.27s`**、`0` 黑帧）。
+- **Rev.2 用户打回（「人声、画面依然没有，出片方案有问题」）根治级全链路重构**：
+  - **配音与听觉根治**：默认将 `tts` 槽位升级为 **微软神经网络免费真人中文配音（`EdgeNeuralTTSAdapter` / `edge-tts-free`，免 Key · ¥0.00）**，4 套商业预设严格映射真实神经声线（沉稳商业男声 `zh-CN-YunxiNeural`、优雅女声 `zh-CN-XiaoxiaoNeural`、主理人男声 `zh-CN-YunjianNeural`、带货男声 `zh-CN-YunyangNeural`）；Animatic 终混统一升格为 **44.1kHz 立体声 AAC 192kbps**（人声 `1.65x` 广播级响度 + 限幅防削波 + `0.12x` 闪避 BGM，实测 `mean_volume = -21.8 dB`、`max_volume = -2.4 dB`）；
+  - **真画面与多协议云端生图根治**：
+    1. 彻底告别彩色方框线框占位！新增 **`GeminiNativeImageAdapter`**（支持 `gemini-2.5-flash-image` 带圣经锚图参考图生图 + `imagen-3.0-generate-002`）并升级 **`OpenAICompatImageAdapter`**（兼容 Token6688 聚合网关与 OpenAI `/images/generations` 及多模态 `/chat/completions` 双路出图）；
+    2. 升级离线 `MockImageAdapter` 优先走 **Asset-First 圣经实拍图多机位影棚裁切合成（`bible_photo_studio`）**，绝不向已上传实拍图的项目强画线框；若既无云端 Key 又无实拍图则显式标记 `is_mock_visual=True` 并在前端顶部弹出醒目告警横幅，杜绝伪装成片；
+    3. 为旗舰示例项目「极光旗舰咖啡机 AURORA X1」定制生成 **8 张无字 8K 暗黑暖金影棚商业摄影主分镜 + 4 组微距副镜**（光刀开场、钛金属拉丝微距、香槟金旋钮、咖啡豆慢动作、15Bar 虎斑黄金油脂萃取、丝绒奶泡、晨光大理石仪式与黑金定版 Packshot），绑定圣经与分镜表后经 RTX 4080 `h264_nvenc` **仅用 `3.43s`** 渲染出全新 `38.81s` 真实商业大片 Animatic MP4（`sync_delta = 0ms`、`0` 黑帧、`visual_source = studio_photography`），并抽帧实图目检过关；
+  - **语义断句与播放器交互根治**：升级 `audio_aligner.py` 保留句内逗号/分号气口并在合法 `1.5s–5.0s` 区间内优先吸附句尾/子句边界；前端 `AnimaticStudioPanel.tsx` 新增 **「下载 MP4 本地播放」**（直连 `GET /animatic/{id}/download`）、**Web Audio 实时人声电平表** 与 **IDE 内置预览窗静音提示 + 新标签直开视频流**；
+  - **Rev.2 全量回归实测**：`python -m pytest -q` → **`46/46 PASS`（`42.90s`，新增 `test_rev2_neural_stereo_tts_download_and_bible_photo_compositing`）**；前端 `npm.cmd run typecheck && npm.cmd run build` → **`0` 错误**。
 
 ---
 
@@ -68,8 +76,9 @@
 
 ## 四、诚实披露的已知局限与 Phase 3 衔接
 
-1. **离线关键帧质感 vs 真机 ComfyUI/云端画质**：当前未配置外部图像 API Key 或本地 ComfyUI 服务地址时，离线关键帧采用 6 套高定电影厂暗黑构图或真实圣经锚图裁切生成，用于验证全流程、运镜节奏与安全区；在 **Phase 3 · Step 3.1（RTX 4080 VRAM Arbiter + ComfyUI 无头 Worker）** 接入后，可直接切换本机 Flux FP8 + IC-Light 重打光或云端 Seedream/Kling-Image 产出电影级实拍质感静帧。
-2. **Phase 2 至此 100% 闭环完毕**：一旦您签收本步 **`PASS`**，我们将正式锁定 `phase2-complete` 基线并开启 **Phase 3（多路由视频工厂与 RTX 4080 本地增效管道）**！
+1. **云端生图 API 与本地 4080 接续**：当前已全面打通 **Token6688 多模型聚合网关 / Google Gemini 原生生图（支持圣经锚图参考）/ OpenAI 兼容 API** 三路真实云端生图以及 **微软神经网络免费中文配音（`edge-tts`）**；您随时可在左侧「大模型」页粘贴任意 API Key 即可为任意新项目实时云端生图，也可在「01 圣经资产」上传客户真实产品照片自动生成多机位商业影棚预演；在 **Phase 3 · Step 3.1（RTX 4080 VRAM Arbiter + ComfyUI 无头 Worker）** 将进一步打通本机 Flux FP8 零边际费生图。
+2. **IDE 内置预览窗音频隔离说明**：右侧 IDE 内置浏览器沙箱默认屏蔽系统扬声器输出，因此播放器已配备 **实时音频电平条** 与 **「下载 MP4 本地播放」** 按钮；点击下载或在系统 Chrome / Edge 访问 `http://127.0.0.1:3000` 即可听到完整 44.1kHz 立体声神经网络商业男声配音与闪避 BGM。
+3. **Phase 2 至此 100% 闭环完毕**：一旦您签收本步 **`PASS`**，我们将正式锁定 `phase2-complete` 基线并开启 **Phase 3（多路由视频工厂与 RTX 4080 本地增效管道）**！
 
 ---
 

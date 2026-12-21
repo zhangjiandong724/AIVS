@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckCircle2,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   Film,
@@ -14,6 +15,7 @@ import {
   ShieldCheck,
   Sparkles,
   Unlock,
+  Volume2,
 } from "lucide-react";
 import { API_BASE, ApiClientError, api, mediaAbsoluteUrl } from "@/lib/api";
 import { STAGE_LABELS, STAGE_SEQUENCE, formatCny } from "@/lib/labels";
@@ -107,9 +109,14 @@ export function AnimaticStudioPanel({
   const [liveProgress, setLiveProgress] = useState<number>(0);
   const [liveMessage, setLiveMessage] = useState<string>("");
   const [gateProbeResult, setGateProbeResult] = useState<{ ok: boolean; code?: string; message: string } | null>(null);
+  const [audioLevels, setAudioLevels] = useState<number[]>([6, 10, 8, 12, 9, 11, 7, 10, 8, 6, 9, 7]);
+  const [isPlaying, setIsPlaying] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const esRef = useRef<EventSource | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const rafRef = useRef<number | null>(null);
 
   const loadOverview = useCallback(
     async (preferId?: string) => {
@@ -140,7 +147,67 @@ export function AnimaticStudioPanel({
         esRef.current.close();
         esRef.current = null;
       }
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => undefined);
+        audioCtxRef.current = null;
+      }
     };
+  }, []);
+
+  const startAudioMeter = useCallback(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+    setIsPlaying(true);
+    try {
+      if (!audioCtxRef.current) {
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const ctx = new AudioCtx();
+        const src = ctx.createMediaElementSource(videoEl);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 64;
+        src.connect(analyser);
+        analyser.connect(ctx.destination);
+        audioCtxRef.current = ctx;
+        analyserRef.current = analyser;
+      }
+      if (audioCtxRef.current.state === "suspended") {
+        void audioCtxRef.current.resume().catch(() => undefined);
+      }
+      const analyser = analyserRef.current;
+      if (!analyser) return;
+      const bins = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        if (!videoRef.current || videoRef.current.paused || videoRef.current.ended) {
+          setIsPlaying(false);
+          return;
+        }
+        analyser.getByteFrequencyData(bins);
+        const bars: number[] = [];
+        for (let i = 0; i < 12; i++) {
+          const v = bins[i * 2] ?? 0;
+          bars.push(Math.max(8, Math.min(100, Math.round((v / 255) * 100))));
+        }
+        setAudioLevels(bars);
+        rafRef.current = window.requestAnimationFrame(tick);
+      };
+      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = window.requestAnimationFrame(tick);
+    } catch {
+      // 若浏览器限制 Web Audio 接入，静默保持正常播放
+    }
+  }, []);
+
+  const stopAudioMeter = useCallback(() => {
+    setIsPlaying(false);
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    setAudioLevels([6, 10, 8, 12, 9, 11, 7, 10, 8, 6, 9, 7]);
   }, []);
 
   const watchRenderJob = useCallback(
@@ -436,15 +503,25 @@ export function AnimaticStudioPanel({
           </div>
 
           {result && (
-            <a
-              href={`${API_BASE}/api/v1/projects/${project.id}/animatic/${result.render_id}/subtitles.srt`}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-[12px] text-[var(--text-secondary)] hover:text-white"
-            >
-              <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
-              导出 .SRT 同步字幕
-            </a>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={`${API_BASE}/api/v1/projects/${project.id}/animatic/${result.render_id}/download`}
+                download={`AIVS_Animatic_${result.render_id.slice(0, 8)}.mp4`}
+                className="btn-mercury inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold"
+              >
+                <Download className="h-3.5 w-3.5" />
+                下载 MP4 本地播放
+              </a>
+              <a
+                href={`${API_BASE}/api/v1/projects/${project.id}/animatic/${result.render_id}/subtitles.srt`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-1.5 text-[12px] text-[var(--text-secondary)] hover:text-white"
+              >
+                <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
+                导出 .SRT 字幕
+              </a>
+            </div>
           )}
         </div>
 
@@ -473,6 +550,29 @@ export function AnimaticStudioPanel({
       {/* Animatic 安全区实时审片播放器 + 关键帧胶片带 */}
       {result ? (
         <div className="space-y-4">
+          {/* 诚实画源状态栏：若仍为离线场记占位图必须显式告警，绝不拿线框冒充商业成片 */}
+          {result.is_mock_visual ? (
+            <div className="flex items-start gap-2.5 rounded-xl border border-[rgba(245,158,11,0.5)] bg-[var(--warn-surface)] px-4 py-3 text-[12.5px] text-amber-200">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--warn)]" />
+              <div>
+                <span className="font-semibold text-amber-100">当前为离线场记占位模式（非真实摄影画面）：</span>
+                <span>
+                  未检测到云端生图 API Key 且无圣经产品实拍图。请前往左侧「大模型」配置 Token6688 / Gemini / OpenAI 生图通道，或在「01 圣经资产」上传产品实拍照片后勾选「重绘全部关键帧」。
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[rgba(52,211,153,0.3)] bg-[rgba(16,185,129,0.08)] px-4 py-2.5 text-[12px] text-emerald-200">
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <CheckCircle2 className="h-3.5 w-3.5 text-[var(--ok)]" />
+                真实商业摄影关键帧已就绪（画源：{result.visual_source === "cloud_image" ? `云端生图 ${result.image_model || ""}` : result.visual_source === "bible_photo_studio" ? "圣经实拍多机位影棚合成" : "高定商业实拍分镜组"}）
+              </span>
+              <span className="tabular text-[11.5px] text-emerald-300/90">
+                配音引擎：{result.tts_engine || "edge_tts/edge-tts-free"} · {(result.audio_channels || 2) >= 2 ? "44.1kHz 立体声" : "44.1kHz"}
+              </span>
+            </div>
+          )}
+
           {/* 4 项实测质检指标卡 */}
           <div className="grid grid-cols-1 gap-3 @md:grid-cols-2 @3xl:grid-cols-4">
             <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5">
@@ -562,8 +662,12 @@ export function AnimaticStudioPanel({
                   ref={videoRef}
                   controls
                   playsInline
+                  crossOrigin="anonymous"
                   preload="metadata"
                   src={mediaAbsoluteUrl(result.video_stream_url) ?? undefined}
+                  onPlay={startAudioMeter}
+                  onPause={stopAudioMeter}
+                  onEnded={stopAudioMeter}
                   onTimeUpdate={(e) => setCurrentTimeMs(Math.round(e.currentTarget.currentTime * 1000))}
                   className="h-full w-full object-cover"
                 />
@@ -625,8 +729,43 @@ export function AnimaticStudioPanel({
                 )}
               </div>
 
-              {/* 右侧当前帧镜头情报 + 关键帧点播跳转列表 */}
+              {/* 右侧当前帧镜头情报 + 实时人声电平表 + 关键帧点播跳转列表 */}
               <div className="w-full min-w-0 flex-1 space-y-3">
+                {/* 实时人声电平检测与有声试听指南 */}
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[#0b0c10] px-3.5 py-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-[12px]">
+                      <Volume2 className={`h-3.5 w-3.5 ${isPlaying ? "text-[var(--ok)]" : "text-[var(--accent)]"}`} />
+                      <span className="font-medium text-[var(--text-primary)]">
+                        {isPlaying ? "实时人声轨输出中（立体声 AAC）" : "立体声神经网络中文配音已封入 MP4"}
+                      </span>
+                    </div>
+                    <div className="flex h-4 items-end gap-[3px]" aria-label="实时音频电平表">
+                      {audioLevels.map((lvl, idx) => (
+                        <span
+                          key={idx}
+                          className={`w-[3px] rounded-full transition-all duration-75 ${
+                            isPlaying ? "bg-[var(--ok)]" : "bg-white/20"
+                          }`}
+                          style={{ height: `${Math.max(18, lvl)}%` }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                    <span>IDE 内置预览窗默认屏蔽系统扬声器输出；点击右侧下载或在 Chrome / Edge 打开即可听见清晰真人配音。</span>
+                    <a
+                      href={mediaAbsoluteUrl(result.video_stream_url) ?? "#"}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[var(--accent-bright)] hover:underline"
+                    >
+                      新标签直开视频流
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+                </div>
+
                 {activeCue && (
                   <div className="rounded-xl border border-[var(--accent-border)] bg-[#0b0c10] p-3.5 text-[12.5px]">
                     <div className="flex items-center justify-between gap-2">

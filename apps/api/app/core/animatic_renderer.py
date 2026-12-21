@@ -143,6 +143,12 @@ class AnimaticRenderResult(BaseModel):
     subtitle_cues: list[SubtitleCue] = Field(default_factory=list)
     keyframes: list[KeyframeArtifactRead] = Field(default_factory=list)
     safe_zone: PlatformSafeZoneSpec
+    visual_source: str = "real_keyframes"
+    is_mock_visual: bool = False
+    image_provider: str = "mock_offline"
+    image_model: str = "mock-image-v2"
+    tts_engine: str = "edge_tts"
+    audio_channels: int = 2
 
 
 # ============================================================================
@@ -350,10 +356,16 @@ def run_animatic_render_pipeline(
         shot_snapshots: list[dict[str, Any]] = []
         for s in shots:
             existing_kf_path: Path | None = None
+            existing_kf_source: str | None = None
             if s.keyframe_media_id and not regenerate_keyframes:
                 km = db.get(MediaFile, s.keyframe_media_id)
                 if km and Path(km.abs_path).is_file():
                     existing_kf_path = Path(km.abs_path)
+                    try:
+                        km_meta = json.loads(km.metadata_json or "{}")
+                        existing_kf_source = str(km_meta.get("visual_source") or "real_keyframes")
+                    except Exception:
+                        existing_kf_source = "real_keyframes"
             try:
                 prompts = json.loads(s.model_prompts_json or "{}")
             except Exception:
@@ -377,6 +389,7 @@ def run_animatic_render_pipeline(
                     "bible_asset_ids": b_ids if isinstance(b_ids, list) else [],
                     "existing_kf_media_id": s.keyframe_media_id if existing_kf_path else None,
                     "existing_kf_path": existing_kf_path,
+                    "existing_kf_source": existing_kf_source,
                 }
             )
 
@@ -391,6 +404,10 @@ def run_animatic_render_pipeline(
     ledger_ids: list[str] = []
     keyframe_reads: list[KeyframeArtifactRead] = []
     keyframe_paths: list[Path] = []
+    observed_visual_sources: list[str] = []
+
+    img_slot_cfg = provider_gateway.registry.get_slot_config("image")
+    tts_slot_cfg = provider_gateway.registry.get_slot_config("tts")
 
     for idx, snap in enumerate(shot_snapshots, start=1):
         if check_cancelled:
@@ -399,6 +416,7 @@ def run_animatic_render_pipeline(
         if snap["existing_kf_path"] is not None and snap["existing_kf_media_id"] is not None:
             kf_media_id = str(snap["existing_kf_media_id"])
             kf_path = Path(snap["existing_kf_path"])
+            observed_visual_sources.append(str(snap.get("existing_kf_source") or "real_keyframes"))
         else:
             # 查找本镜关联圣经资产的真实锚图
             anchor_imgs: list[Path] = []
@@ -435,6 +453,9 @@ def run_animatic_render_pipeline(
                     total_cost_cny += float(row.amount_cny)
                     ledger_ids.append(row.id)
 
+                src_tag = str((artifact.provider_meta or {}).get("visual_source") or ("cloud_image" if img_slot_cfg.provider != "mock_offline" else "offline_slate"))
+                observed_visual_sources.append(src_tag)
+
                 mf = MediaFile(
                     sha256=artifact.sha256,
                     original_name=f"v{plan_version_no}_shot{idx:02d}_keyframe.png",
@@ -446,7 +467,7 @@ def run_animatic_render_pipeline(
                     height=artifact.height or height,
                     license_status="owned",
                     license_holder="AIVS 2.0 关键帧引擎",
-                    metadata_json=json.dumps({"shot_id": snap["id"], "render_id": render_id}, ensure_ascii=False),
+                    metadata_json=json.dumps({"shot_id": snap["id"], "render_id": render_id, "visual_source": src_tag}, ensure_ascii=False),
                     created_at=utc_now_iso(),
                 )
                 db.add(mf)
@@ -550,11 +571,13 @@ def run_animatic_render_pipeline(
                     "-i", str(video_only),
                     "-i", str(voice_path),
                     "-stream_loop", "-1", "-i", str(bgm_path),
-                    # normalize=0 防止 FFmpeg amix 默认把人声压低 6dB 导致声音过轻
+                    # 统一输出 44.1kHz 立体声商业广播级人声混音（人声增益 1.65 + 限幅防削波，BGM 闪避至 0.12）
                     "-filter_complex",
-                    "[1:a]volume=1.35[va];[2:a]volume=0.16[ba];[va][ba]amix=inputs=2:duration=first:normalize=0:dropout_transition=1,alimiter=limit=0.92[aout]",
+                    "[1:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=1.65[va];"
+                    "[2:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=0.12[ba];"
+                    "[va][ba]amix=inputs=2:duration=first:normalize=0:dropout_transition=1,alimiter=limit=0.95[aout]",
                     "-map", "0:v:0", "-map", "[aout]",
-                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
                     "-shortest", "-movflags", "+faststart",
                     str(final_mp4),
                 ],
@@ -568,9 +591,9 @@ def run_animatic_render_pipeline(
                     ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
                     "-i", str(video_only),
                     "-i", str(voice_path),
-                    "-af", "volume=1.35,alimiter=limit=0.92",
+                    "-af", "aformat=sample_rates=44100:channel_layouts=stereo,volume=1.65,alimiter=limit=0.95",
                     "-map", "0:v:0", "-map", "1:a:0",
-                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
                     "-shortest", "-movflags", "+faststart",
                     str(final_mp4),
                 ],
@@ -651,6 +674,19 @@ def run_animatic_render_pipeline(
     ref_dur = voice_duration_ms if voice_duration_ms is not None else sum(s["duration_ms"] for s in shot_snapshots)
     sync_delta = video_dur_ms - ref_dur
 
+    # 汇总本片真实画面来源，绝不拿离线场记占位冒充商业摄影画面
+    if all(s == "cloud_image" for s in observed_visual_sources) and observed_visual_sources:
+        dom_visual_source = "cloud_image"
+    elif any(s in ("real_keyframes", "cloud_image", "studio_photography") for s in observed_visual_sources) and not all(
+        s == "offline_slate" for s in observed_visual_sources
+    ):
+        dom_visual_source = "studio_photography"
+    elif any(s == "bible_photo_studio" for s in observed_visual_sources):
+        dom_visual_source = "bible_photo_studio"
+    else:
+        dom_visual_source = "offline_slate"
+    is_mock_vis = dom_visual_source == "offline_slate"
+
     result = AnimaticRenderResult(
         render_id=render_id,
         project_id=project_id,
@@ -676,6 +712,12 @@ def run_animatic_render_pipeline(
         subtitle_cues=cues,
         keyframes=keyframe_reads,
         safe_zone=get_safe_zone_spec(target_platform),
+        visual_source=dom_visual_source,
+        is_mock_visual=is_mock_vis,
+        image_provider=img_slot_cfg.provider,
+        image_model=img_slot_cfg.model_name,
+        tts_engine=f"{tts_slot_cfg.provider}/{tts_slot_cfg.model_name}",
+        audio_channels=int(probe.metadata.get("audio_channels") or (2 if has_audio else 0)),
     )
     _emit(99, f"Animatic 动态预演片渲染完成（耗时 {elapsed_ms / 1000:.1f}s · 黑帧 {black_frames}）", {"stage": "done"})
     return result

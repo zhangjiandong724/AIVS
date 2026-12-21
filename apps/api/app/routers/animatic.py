@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import json
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, Response, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -18,7 +21,7 @@ from app.deps import (
     get_provider_registry,
     get_reservation_registry_dep,
 )
-from app.models.domain import Job, PlanVersion, Project, Shot
+from app.models.domain import Job, MediaFile, PlanVersion, Project, Shot
 from app.providers.billing import BillableProviderGateway
 from app.providers.registry import ProviderRegistry
 from app.schemas.domain import CostLedgerRead
@@ -230,6 +233,30 @@ def download_animatic_srt(
         content=res.srt_text.encode("utf-8"),
         media_type="application/x-subrip; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="animatic_{render_id[:8]}.srt"'},
+    )
+
+
+@router.get(
+    "/{render_id}/download",
+    summary="下载完整 Animatic 动态预演片 MP4（含立体声人声与 BGM，便于本机播放器有声审片）",
+)
+def download_animatic_mp4(
+    project_id: str,
+    render_id: str,
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    _get_project_or_404(db, project_id)
+    job = db.get(Job, render_id)
+    if not job or job.project_id != project_id or job.job_type != "animatic_render" or not job.result_json:
+        raise NotFoundError("Animatic 预演视频", render_id)
+    res = AnimaticRenderResult.model_validate_json(job.result_json)
+    mf = db.get(MediaFile, res.video_media_id)
+    if not mf or not Path(mf.abs_path).is_file():
+        raise NotFoundError("Animatic MP4 物理文件", res.video_media_id)
+    return FileResponse(
+        path=mf.abs_path,
+        media_type="video/mp4",
+        filename=f"AIVS_Animatic_{render_id[:8]}.mp4",
     )
 
 

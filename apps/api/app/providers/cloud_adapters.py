@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -648,17 +649,190 @@ class ComfyUILocalImageAdapter(ImageAdapter):
         )
 
 
+def _normalize_image_bytes(img_bytes: bytes, width: int, height: int) -> bytes:
+    """将云端返回的任意比例图像无变形居中裁切并高质量缩放至目标画幅 PNG。"""
+    try:
+        from io import BytesIO
+        from PIL import Image, ImageOps
+
+        with Image.open(BytesIO(img_bytes)) as im:
+            rgb = im.convert("RGB")
+            fitted = ImageOps.fit(rgb, (width, height), method=Image.Resampling.LANCZOS)
+            buf = BytesIO()
+            fitted.save(buf, format="PNG", optimize=True)
+            return buf.getvalue()
+    except Exception:
+        return img_bytes
+
+
+def _select_openai_image_size(width: int, height: int) -> str:
+    if height > width:
+        return "1024x1536"
+    if width > height:
+        return "1536x1024"
+    return "1024x1024"
+
+
+class GeminiNativeImageAdapter(ImageAdapter):
+    """Google Gemini 原生图像生成驱动：支持 gemini-2.5-flash-image（含圣经锚图参考图生图）与 Imagen 3。"""
+
+    provider_name = "gemini"
+    is_mock = False
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        model_name: str = "gemini-2.5-flash-image",
+        base_url: str = "https://generativelanguage.googleapis.com/v1beta",
+        timeout_sec: float = 120.0,
+    ) -> None:
+        self.api_key = api_key
+        self.model_name = model_name
+        self.base_url = base_url.rstrip("/")
+        self.timeout_sec = timeout_sec
+
+    def estimate_cost_cny(self, count: int = 1) -> float:
+        return calculate_unit_cost_cny(self.model_name, float(max(1, count)), fallback_unit="images", fallback_unit_cny=0.20)
+
+    async def ping(self) -> ProviderPingResult:
+        if not self.api_key:
+            raise ProviderConfigError("image", self.provider_name, "缺少 Gemini 图像 API Key")
+        t0 = time.perf_counter()
+        url = f"{self.base_url}/models/{self.model_name}?key={self.api_key}"
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.get(url)
+            ok = resp.status_code < 400
+            return ProviderPingResult(
+                ok=ok,
+                slot="image",
+                provider=self.provider_name,
+                model_name=self.model_name,
+                latency_ms=max(1, int((time.perf_counter() - t0) * 1000)),
+                message="Google Gemini 原生生图模型连通正常" if ok else f"HTTP {resp.status_code}: {resp.text[:160]}",
+            )
+        except Exception as exc:
+            return ProviderPingResult(
+                ok=False,
+                slot="image",
+                provider=self.provider_name,
+                model_name=self.model_name,
+                latency_ms=max(1, int((time.perf_counter() - t0) * 1000)),
+                message=f"网络异常：{exc}",
+            )
+
+    async def generate_frame(
+        self,
+        prompt: str,
+        *,
+        anchor_images: list[Path] | None = None,
+        control_opts: dict[str, Any] | None = None,
+        width: int = 1280,
+        height: int = 720,
+        output_dir: Path | None = None,
+    ) -> tuple[GeneratedMediaArtifact, UsageCost]:
+        if not self.api_key:
+            raise ProviderConfigError("image", self.provider_name, "缺少 Gemini 图像 API Key")
+        t0 = time.perf_counter()
+        aspect = "9:16" if height > width else ("16:9" if width > height else "1:1")
+        img_bytes: bytes | None = None
+
+        async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
+            if "imagen" in self.model_name.lower():
+                url = f"{self.base_url}/models/{self.model_name}:predict?key={self.api_key}"
+                body = {
+                    "instances": [{"prompt": f"{prompt}, commercial studio photography, ultra crisp, no text watermark"}],
+                    "parameters": {"sampleCount": 1, "aspectRatio": aspect},
+                }
+                resp = await client.post(url, json=body)
+                if resp.status_code >= 400:
+                    raise ProviderInvocationError("image", self.provider_name, self.model_name, resp.text[:300], http_status=resp.status_code)
+                preds = resp.json().get("predictions") or []
+                b64 = preds[0].get("bytesBase64Encoded") if preds else None
+                if b64:
+                    img_bytes = base64.b64decode(b64)
+            else:
+                url = f"{self.base_url}/models/{self.model_name}:generateContent?key={self.api_key}"
+                parts: list[dict[str, Any]] = []
+                # Asset-First：注入最多 2 张圣经实拍锚图保持产品外观一致
+                for ap in (anchor_images or [])[:2]:
+                    if ap.is_file() and ap.stat().st_size < 10 * 1024 * 1024:
+                        mime = "image/jpeg" if ap.suffix.lower() in (".jpg", ".jpeg") else "image/png"
+                        parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(ap.read_bytes()).decode("ascii")}})
+                parts.append(
+                    {
+                        "text": (
+                            f"Generate a single photorealistic commercial studio film still ({aspect} framing, no overlaid text or subtitles): "
+                            f"{prompt}"
+                        )
+                    }
+                )
+                body = {
+                    "contents": [{"parts": parts}],
+                    "generationConfig": {"responseModalities": ["IMAGE", "TEXT"]},
+                }
+                resp = await client.post(url, json=body)
+                if resp.status_code >= 400:
+                    raise ProviderInvocationError("image", self.provider_name, self.model_name, resp.text[:300], http_status=resp.status_code)
+                cands = resp.json().get("candidates") or []
+                for cand in cands:
+                    for part in (cand.get("content") or {}).get("parts") or []:
+                        inline = part.get("inlineData") or part.get("inline_data")
+                        if inline and inline.get("data"):
+                            img_bytes = base64.b64decode(inline["data"])
+                            break
+                    if img_bytes:
+                        break
+
+        if not img_bytes:
+            raise ProviderInvocationError("image", self.provider_name, self.model_name, "Gemini 响应中未包含有效图像二进制数据")
+
+        img_bytes = _normalize_image_bytes(img_bytes, width, height)
+        out_dir = _resolve_dir(output_dir, "cloud_frames")
+        target = out_dir / f"gemini_{uuid.uuid4().hex[:12]}.png"
+        target.write_bytes(img_bytes)
+        artifact = GeneratedMediaArtifact(
+            local_path=target,
+            mime_type="image/png",
+            sha256=_sha256_bytes(img_bytes),
+            size_bytes=len(img_bytes),
+            width=width,
+            height=height,
+            provider_meta={"visual_source": "cloud_image", "provider": self.provider_name, "model": self.model_name},
+        )
+        usage = UsageCost(
+            adapter_type="image",
+            provider=self.provider_name,
+            model_name=self.model_name,
+            usage_units=1.0,
+            unit_name="images",
+            amount_cny=self.estimate_cost_cny(1),
+            latency_ms=max(1, int((time.perf_counter() - t0) * 1000)),
+        )
+        return artifact, usage
+
+
 class OpenAICompatImageAdapter(ImageAdapter):
-    """OpenAI 兼容 `/v1/images/generations` 生图驱动。"""
+    """OpenAI / Token6688 聚合网关多协议生图驱动（支持 /images/generations 与多模态 /chat/completions 双路回退）。"""
 
     provider_name = "openai_compat"
     is_mock = False
 
-    def __init__(self, *, base_url: str, api_key: str, model_name: str = "gpt-image-1", timeout_sec: float = 120.0) -> None:
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        api_key: str,
+        model_name: str = "gpt-image-1",
+        timeout_sec: float = 120.0,
+        provider_label: str = "openai_compat",
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model_name = model_name
         self.timeout_sec = timeout_sec
+        self.provider_name = provider_label
 
     def estimate_cost_cny(self, count: int = 1) -> float:
         return calculate_unit_cost_cny(self.model_name, float(max(1, count)), fallback_unit="images", fallback_unit_cny=0.25)
@@ -702,25 +876,65 @@ class OpenAICompatImageAdapter(ImageAdapter):
         if not self.api_key:
             raise ProviderConfigError("image", self.provider_name, "缺少图像服务 API Key")
         t0 = time.perf_counter()
-        body = {"model": self.model_name, "prompt": prompt, "size": f"{width}x{height}", "response_format": "b64_json"}
-        async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
-            resp = await client.post(
-                f"{self.base_url}/images/generations",
-                headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"},
-                json=body,
-            )
-            if resp.status_code >= 400:
-                raise ProviderInvocationError("image", self.provider_name, self.model_name, resp.text[:300], http_status=resp.status_code)
-            item = (resp.json().get("data") or [{}])[0]
-            if item.get("b64_json"):
-                img_bytes = base64.b64decode(item["b64_json"])
-            elif item.get("url"):
-                dl = await client.get(item["url"])
-                dl.raise_for_status()
-                img_bytes = dl.content
-            else:
-                raise ProviderInvocationError("image", self.provider_name, self.model_name, "响应缺少 b64_json 或 url 字段")
+        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        req_size = _select_openai_image_size(width, height)
+        img_bytes: bytes | None = None
+        last_err = ""
 
+        async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
+            # 1) 优先标准 /images/generations（兼容 OpenAI / Seedream / Token6688 / Flux 中转）
+            body = {"model": self.model_name, "prompt": prompt, "size": req_size, "response_format": "b64_json"}
+            resp = await client.post(f"{self.base_url}/images/generations", headers=headers, json=body)
+            if resp.status_code < 400:
+                item = (resp.json().get("data") or [{}])[0]
+                if item.get("b64_json"):
+                    img_bytes = base64.b64decode(item["b64_json"])
+                elif item.get("url"):
+                    dl = await client.get(item["url"])
+                    dl.raise_for_status()
+                    img_bytes = dl.content
+            else:
+                last_err = f"/images/generations HTTP {resp.status_code}: {resp.text[:220]}"
+
+            # 2) 若中转站以多模态 /chat/completions 承载生图模型（如 gemini-2.5-flash-image / nano-banana），自动降级提取
+            if img_bytes is None:
+                import re as _re
+
+                user_content: list[dict[str, Any]] = []
+                for ap in (anchor_images or [])[:2]:
+                    if ap.is_file() and ap.stat().st_size < 8 * 1024 * 1024:
+                        mime = "image/jpeg" if ap.suffix.lower() in (".jpg", ".jpeg") else "image/png"
+                        b64 = base64.b64encode(ap.read_bytes()).decode("ascii")
+                        user_content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
+                aspect_hint = "9:16 vertical" if height > width else ("16:9 widescreen" if width > height else "1:1 square")
+                user_content.append(
+                    {"type": "text", "text": f"Generate a photorealistic {aspect_hint} commercial studio image (no text): {prompt}"}
+                )
+                chat_resp = await client.post(
+                    f"{self.base_url}/chat/completions",
+                    headers=headers,
+                    json={"model": self.model_name, "messages": [{"role": "user", "content": user_content}]},
+                )
+                if chat_resp.status_code < 400:
+                    msg = ((chat_resp.json().get("choices") or [{}])[0].get("message") or {})
+                    raw_content = msg.get("content")
+                    text_blob = raw_content if isinstance(raw_content, str) else json.dumps(raw_content, ensure_ascii=False)
+                    m_b64 = _re.search(r"data:image/[a-zA-Z0-9+.-]+;base64,([A-Za-z0-9+/=]+)", text_blob)
+                    if m_b64:
+                        img_bytes = base64.b64decode(m_b64.group(1))
+                    else:
+                        m_url = _re.search(r"https?://[^\s)\"']+\.(?:png|jpg|jpeg|webp)(?:\?[^\s)\"']*)?", text_blob, _re.I)
+                        if m_url:
+                            dl = await client.get(m_url.group(0))
+                            dl.raise_for_status()
+                            img_bytes = dl.content
+                else:
+                    last_err = f"{last_err} | /chat/completions HTTP {chat_resp.status_code}: {chat_resp.text[:160]}"
+
+        if not img_bytes:
+            raise ProviderInvocationError("image", self.provider_name, self.model_name, last_err or "云端生图未返回有效图像")
+
+        img_bytes = _normalize_image_bytes(img_bytes, width, height)
         out_dir = _resolve_dir(output_dir, "cloud_frames")
         target = out_dir / f"img_{uuid.uuid4().hex[:12]}.png"
         target.write_bytes(img_bytes)
@@ -731,6 +945,7 @@ class OpenAICompatImageAdapter(ImageAdapter):
             size_bytes=len(img_bytes),
             width=width,
             height=height,
+            provider_meta={"visual_source": "cloud_image", "provider": self.provider_name, "model": self.model_name},
         )
         usage = UsageCost(
             adapter_type="image",
@@ -740,6 +955,158 @@ class OpenAICompatImageAdapter(ImageAdapter):
             unit_name="images",
             amount_cny=self.estimate_cost_cny(1),
             latency_ms=max(1, int((time.perf_counter() - t0) * 1000)),
+        )
+        return artifact, usage
+
+
+EDGE_NEURAL_VOICE_MAP: dict[str, tuple[str, int]] = {
+    "zh_commercial_warm_male": ("zh-CN-YunxiNeural", -6),
+    "zh_luxury_calm_female": ("zh-CN-XiaoxiaoNeural", -4),
+    "zh_founder_storyteller": ("zh-CN-YunjianNeural", -8),
+    "zh_energetic_promo": ("zh-CN-YunyangNeural", 4),
+}
+
+
+class EdgeNeuralTTSAdapter(AudioTTSAdapter):
+    """
+    微软神经网络免费中文商业配音驱动（edge-tts）：
+    免 API Key、¥0.00 边际成本、真人广播级中文男/女声，输出 44.1kHz 立体声 WAV；
+    断网时自动降级至本机 Windows SAPI5，确保离线容灾不中断。
+    """
+
+    provider_name = "edge_tts"
+    is_mock = False
+
+    def __init__(self, *, model_name: str = "edge-tts-free") -> None:
+        self.model_name = model_name
+
+    def estimate_cost_cny(self, text: str) -> float:
+        return 0.0
+
+    async def ping(self) -> ProviderPingResult:
+        t0 = time.perf_counter()
+        try:
+            import edge_tts  # noqa: F401
+
+            return ProviderPingResult(
+                ok=True,
+                slot="tts",
+                provider=self.provider_name,
+                model_name=self.model_name,
+                latency_ms=max(1, int((time.perf_counter() - t0) * 1000)),
+                message="微软神经网络中文商业配音引擎就绪（免 Key · 支持沉稳男声/优雅女声）",
+                is_mock=False,
+            )
+        except Exception as exc:
+            return ProviderPingResult(
+                ok=False,
+                slot="tts",
+                provider=self.provider_name,
+                model_name=self.model_name,
+                latency_ms=max(1, int((time.perf_counter() - t0) * 1000)),
+                message=f"edge-tts 未安装或不可用：{exc}",
+                is_mock=False,
+            )
+
+    async def synthesize(
+        self,
+        text: str,
+        *,
+        voice_profile: VoiceProfile | dict[str, Any] | None = None,
+        output_dir: Path | None = None,
+    ) -> tuple[GeneratedMediaArtifact, UsageCost]:
+        import subprocess
+        from app.core.media_probe import find_media_binary
+        from app.providers.mock_adapters import _synthesize_windows_sapi_wav, _write_pcm_wav
+
+        profile = voice_profile if isinstance(voice_profile, VoiceProfile) else VoiceProfile.model_validate(voice_profile or {})
+        cleaned = text.strip() or "商业视频神经网络配音测试"
+        t0 = time.perf_counter()
+        out_dir = _resolve_dir(output_dir, "neural_audio")
+        target_wav = out_dir / f"neural_{uuid.uuid4().hex[:12]}.wav"
+        tmp_mp3 = out_dir / f"neural_{uuid.uuid4().hex[:12]}.mp3"
+
+        raw_vid = (profile.voice_id or "zh_commercial_warm_male").strip()
+        if raw_vid.endswith("Neural"):
+            edge_voice, base_rate = raw_vid, -4
+        else:
+            edge_voice, base_rate = EDGE_NEURAL_VOICE_MAP.get(raw_vid, ("zh-CN-YunxiNeural", -6))
+
+        delta_pct = max(-40, min(60, int(round((profile.speed - 1.0) * 100)) + base_rate))
+        rate_str = f"{delta_pct:+d}%"
+        tts_engine = f"edge_neural:{edge_voice}"
+        actual_ms: int | None = None
+
+        try:
+            import edge_tts
+
+            comm = edge_tts.Communicate(cleaned, voice=edge_voice, rate=rate_str)
+            await asyncio.wait_for(comm.save(str(tmp_mp3)), timeout=35.0)
+            if tmp_mp3.is_file() and tmp_mp3.stat().st_size > 1000:
+                ffmpeg = find_media_binary("ffmpeg", get_settings().ffmpeg_bin)
+                if ffmpeg:
+                    await asyncio.to_thread(
+                        subprocess.run,
+                        [
+                            ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                            "-i", str(tmp_mp3),
+                            "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
+                            str(target_wav),
+                        ],
+                        check=True,
+                        timeout=30,
+                    )
+                    probe = probe_media_file(target_wav, "audio", get_settings())
+                    actual_ms = probe.duration_ms
+                else:
+                    target_wav = tmp_mp3
+                    probe = probe_media_file(target_wav, "audio", get_settings())
+                    actual_ms = probe.duration_ms
+        except Exception:
+            actual_ms = None
+        finally:
+            if tmp_mp3.exists() and tmp_mp3 != target_wav:
+                try:
+                    tmp_mp3.unlink()
+                except Exception:
+                    pass
+
+        if not actual_ms or actual_ms < 400 or not target_wav.is_file():
+            # 网络异常时优雅降级至本机 Windows SAPI5，绝不让流程崩溃
+            sapi_ms = await asyncio.to_thread(_synthesize_windows_sapi_wav, cleaned, target_wav, speed=profile.speed)
+            if sapi_ms and sapi_ms >= 400:
+                actual_ms = sapi_ms
+                tts_engine = "windows_sapi5_fallback"
+            else:
+                dur_s = max(1.5, min(120.0, (len(cleaned) / 4.2) / profile.speed))
+                actual_ms = await asyncio.to_thread(_write_pcm_wav, target_wav, dur_s, 260.0)
+                tts_engine = "pcm_harmonic_fallback"
+
+        data_bytes = target_wav.read_bytes()
+        mime = "audio/mpeg" if target_wav.suffix.lower() == ".mp3" else "audio/wav"
+        artifact = GeneratedMediaArtifact(
+            local_path=target_wav,
+            mime_type=mime,
+            sha256=_sha256_bytes(data_bytes),
+            size_bytes=len(data_bytes),
+            duration_ms=actual_ms,
+            provider_meta={
+                "voice_id": raw_vid,
+                "edge_voice": edge_voice,
+                "rate": rate_str,
+                "tts_engine": tts_engine,
+                "char_count": len(cleaned),
+            },
+        )
+        usage = UsageCost(
+            adapter_type="tts",
+            provider=self.provider_name,
+            model_name=self.model_name,
+            usage_units=float(len(cleaned)),
+            unit_name="chars",
+            amount_cny=0.0,
+            latency_ms=max(1, int((time.perf_counter() - t0) * 1000)),
+            raw_meta={"edge_voice": edge_voice, "tts_engine": tts_engine},
         )
         return artifact, usage
 

@@ -429,8 +429,123 @@ def _synthesize_windows_sapi_wav(text: str, out_path: Path, *, speed: float = 1.
     return None
 
 
+def _render_bible_photo_studio_frame(
+    anchor_images: list[Path],
+    target: Path,
+    *,
+    width: int,
+    height: int,
+    shot_idx: int,
+    shot_size: str,
+) -> bool:
+    """
+    Asset-First 真实圣经照片多机位影棚合成：
+    当项目已绑定真实产品/人物/场景实拍图（非纯色测试占位图）时，按分镜序号与景别生成不同机位裁切、
+    焦段推拉与影棚暗角光影调色，输出纯净无字商业摄影静帧（绝不画丑陋线框方块）。
+    """
+    try:
+        from PIL import Image, ImageEnhance, ImageFilter, ImageOps, ImageStat
+
+        valid_imgs: list[Path] = []
+        for p in anchor_images:
+            if not p.is_file() or p.stat().st_size < 2048:
+                continue
+            try:
+                with Image.open(p) as probe_im:
+                    w0, h0 = probe_im.size
+                    if min(w0, h0) < 128:
+                        continue
+                    stat = ImageStat.Stat(probe_im.convert("RGB").resize((64, 64)))
+                    if (sum(stat.stddev) / 3.0) <= 12.0:
+                        continue
+                    valid_imgs.append(p)
+            except Exception:
+                continue
+
+        if not valid_imgs:
+            return False
+
+        chosen = valid_imgs[(max(1, shot_idx) - 1) % len(valid_imgs)]
+        with Image.open(chosen) as raw_im:
+            im = raw_im.convert("RGB")
+            iw, ih = im.size
+
+            # 按景别与镜号选择不同取景构图（全景/中景/近景/微距），避免多镜完全静止一致
+            if "微距" in shot_size or "特写" in shot_size:
+                zoom = 1.48
+            elif "近景" in shot_size:
+                zoom = 1.28
+            elif "全景" in shot_size:
+                zoom = 1.04
+            else:
+                zoom = 1.16
+
+            # 6 种电影构图偏移锚点（中心、黄金左上、黄金右上、下中细节、左三分线、右三分线）
+            anchors = [
+                (0.50, 0.50),
+                (0.42, 0.38),
+                (0.58, 0.44),
+                (0.50, 0.58),
+                (0.38, 0.52),
+                (0.62, 0.48),
+            ]
+            ax, ay = anchors[(max(1, shot_idx) - 1) % len(anchors)]
+
+            target_ratio = width / float(height)
+            src_ratio = iw / float(ih)
+            if src_ratio > target_ratio:
+                base_h = ih
+                base_w = int(round(ih * target_ratio))
+            else:
+                base_w = iw
+                base_h = int(round(iw / target_ratio))
+
+            crop_w = max(64, int(round(base_w / zoom)))
+            crop_h = max(64, int(round(base_h / zoom)))
+            cx = int(round(iw * ax))
+            cy = int(round(ih * ay))
+            left = max(0, min(iw - crop_w, cx - crop_w // 2))
+            top = max(0, min(ih - crop_h, cy - crop_h // 2))
+
+            cropped = im.crop((left, top, left + crop_w, top + crop_h))
+            fitted = cropped.resize((width, height), Image.Resampling.LANCZOS)
+
+            # 轻微影棚对比与锐度增强 + 柔和四角暗角（保持主体高级电影质感）
+            fitted = ImageEnhance.Contrast(fitted).enhance(1.07)
+            fitted = ImageEnhance.Sharpness(fitted).enhance(1.12)
+
+            # 生成柔和电影暗角遮罩
+            vignette = Image.new("L", (width, height), 255)
+            vg_px = vignette.load()
+            cx_v, cy_v = width * 0.5, height * 0.46
+            max_r2 = (width * 0.62) ** 2 + (height * 0.62) ** 2
+            step = 4
+            small_w, small_h = max(16, width // step), max(16, height // step)
+            vg_small = Image.new("L", (small_w, small_h), 255)
+            sp = vg_small.load()
+            for y in range(small_h):
+                dy = (y * step - cy_v)
+                dy2 = dy * dy
+                for x in range(small_w):
+                    dx = (x * step - cx_v)
+                    r2 = (dx * dx + dy2) / max_r2
+                    val = int(max(135, min(255, 255 - r2 * 95)))
+                    sp[x, y] = val
+            vignette = vg_small.resize((width, height), Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(8))
+            dark_layer = Image.new("RGB", (width, height), (8, 9, 12))
+            composited = Image.composite(fitted, dark_layer, vignette)
+            composited.save(target, format="PNG", optimize=True)
+            return True
+    except Exception:
+        return False
+
+
 class MockImageAdapter(ImageAdapter):
-    """离线高定分镜故事板关键帧生成器：6 套电影暗黑调色板 + 微软雅黑中文场记排版 + 立体光影构图。"""
+    """
+    离线关键帧引擎：
+    - 若项目圣经已上传真实产品/人物/场景照片 -> 自动执行多机位影棚实拍裁切合成（无任何线框或丑字）；
+    - 若既无云端生图 API 又无圣经实拍图 -> 输出极简影棚场记占位图，并诚实标记 visual_source='offline_slate'。
+    """
 
     provider_name = "mock_offline"
     is_mock = True
@@ -449,7 +564,7 @@ class MockImageAdapter(ImageAdapter):
             provider=self.provider_name,
             model_name=self.model_name,
             latency_ms=1,
-            message=f"离线电影故事板关键帧引擎就绪（FFmpeg={'已连接' if ffmpeg else '极简兜底'}）",
+            message=f"离线关键帧引擎就绪（优先圣经实拍图多机位合成；FFmpeg={'已连接' if ffmpeg else '极简兜底'}）",
             is_mock=True,
         )
 
@@ -467,92 +582,101 @@ class MockImageAdapter(ImageAdapter):
         out_dir = _resolve_output_dir(output_dir, "mock_frames")
         target = out_dir / f"frame_{uuid.uuid4().hex[:12]}.png"
         opts = control_opts or {}
+        shot_idx = int(opts.get("shot_index") or 0)
+        shot_size = str(opts.get("shot_size") or "中景")
+        visual_source = "offline_slate"
 
-        ffmpeg = find_media_binary("ffmpeg")
-        if ffmpeg:
-            # 6 套鲜明电影厂暗黑调色板按镜头序号严格轮换（彻底杜绝全片同色单调画面）
-            palettes = [
-                ("#14110c", "#f2c94c", "#7c5a18", "#272015"),  # 黑金影棚
-                ("#0d1726", "#60a5fa", "#1e3a8a", "#17253b"),  # 深空钛蓝
-                ("#1f121b", "#f472b6", "#831843", "#311b2a"),  # 暗夜霓虹
-                ("#0d1e19", "#34d399", "#065f46", "#163028"),  # 翡翠暗光
-                ("#171a22", "#e2e8f0", "#475569", "#262b38"),  # 铂铬水银
-                ("#21160f", "#fb923c", "#9a3412", "#342216"),  # 琥珀铜光
-            ]
-            digest = hashlib.sha256(f"{prompt}|{opts}".encode("utf-8")).digest()
-            shot_idx = int(opts.get("shot_index") or 0)
-            p_idx = (shot_idx - 1) % len(palettes) if shot_idx > 0 else (digest[0] % len(palettes))
-            bg, accent, mid, rim = palettes[p_idx]
+        # 1) 优先 Asset-First：如果有真实圣经实拍照片，直接产出纯净多机位商业影棚构图！
+        if anchor_images:
+            rendered_photo = await asyncio.to_thread(
+                _render_bible_photo_studio_frame,
+                anchor_images,
+                target,
+                width=width,
+                height=height,
+                shot_idx=shot_idx,
+                shot_size=shot_size,
+            )
+            if rendered_photo:
+                visual_source = "bible_photo_studio"
 
-            shot_size = str(opts.get("shot_size") or "中景")
-            camera_motion = str(opts.get("camera_motion") or "微推镜头")
-            header_label = f"SHOT #{shot_idx:02d}  |  {shot_size}  |  {camera_motion}" if shot_idx > 0 else f"AIVS STORYBOARD  |  {shot_size}"
-            display_text = str(opts.get("visual_summary") or prompt).replace("[", "").replace("]", "")
-            body_desc = _wrap_chinese_lines(display_text, max_chars_per_line=15 if height > width else 24, max_lines=4)
-
-            # 按镜头序号变化立体构图坐标，配合 Ken Burns 运镜画面极富动感
-            offset_x = int((((shot_idx * 37 + digest[1]) % 100) / 100.0 - 0.5) * width * 0.14)
-            offset_y = int((((shot_idx * 53 + digest[2]) % 100) / 100.0 - 0.5) * height * 0.08)
-            card_x = max(24, int(width * 0.10))
-            card_y = max(32, int(height * 0.16))
-            card_w = width - card_x * 2
-            card_h = int(height * 0.44)
-            subj_x = max(card_x + 22, int(width * 0.24) + offset_x)
-            subj_y = max(card_y + 24, int(height * 0.24) + offset_y)
-            subj_w = int(width * 0.50)
-            subj_h = int(height * 0.24)
-
-            vf_parts = [
-                f"drawgrid=w={max(60, width // 3)}:h={max(60, height // 3)}:t=1:c=white@0.10",
-                # 主取景画框 + 暗面填充
-                f"drawbox=x={card_x}:y={card_y}:w={card_w}:h={card_h}:color={rim}@0.92:t=fill",
-                f"drawbox=x={card_x}:y={card_y}:w={card_w}:h={card_h}:color={accent}@0.75:t=3",
-                # 动态立体主体光块与镜面反光条
-                f"drawbox=x={subj_x}:y={subj_y}:w={subj_w}:h={subj_h}:color={mid}@0.90:t=fill",
-                f"drawbox=x={subj_x + 16}:y={subj_y + 16}:w={max(40, subj_w - 32)}:h={max(24, subj_h - 32)}:color={accent}@0.85:t=4",
-                f"drawbox=x={subj_x + 32}:y={subj_y + 28}:w={max(30, subj_w // 3)}:h=8:color=white@0.65:t=fill",
-                # 底部胶片节奏刻度条
-                f"drawbox=x={card_x}:y={int(height * 0.63)}:w={card_w}:h=6:color=white@0.12:t=fill",
-                f"drawbox=x={card_x}:y={int(height * 0.63)}:w={max(36, int(card_w * (((shot_idx % 8) + 1) / 8.0)))}:h=6:color={accent}@0.95:t=fill",
-            ]
-
-            font_path = _find_cjk_font_path()
-            tmp_files: list[Path] = []
-            if font_path:
-                hdr_txt = target.with_suffix(".hdr.txt")
-                body_txt = target.with_suffix(".body.txt")
-                hdr_txt.write_text(header_label, encoding="utf-8")
-                body_txt.write_text(body_desc, encoding="utf-8")
-                tmp_files.extend([hdr_txt, body_txt])
-                hdr_esc = hdr_txt.as_posix().replace(":", r"\:")
-                body_esc = body_txt.as_posix().replace(":", r"\:")
-                hdr_fs = 20 if height > width else 24
-                body_fs = 18 if height > width else 22
-                vf_parts.append(
-                    f"drawtext=fontfile='{font_path}':textfile='{hdr_esc}':fontcolor={accent}:fontsize={hdr_fs}:x={card_x + 14}:y={card_y + 16}"
-                )
-                vf_parts.append(
-                    f"drawtext=fontfile='{font_path}':textfile='{body_esc}':fontcolor=white@0.92:fontsize={body_fs}:line_spacing=8:x={card_x + 18}:y={card_y + card_h - int(card_h * 0.36)}"
-                )
-
-            try:
-                cmd = [
-                    ffmpeg, "-y", "-v", "error",
-                    "-f", "lavfi", "-i", f"color=c={bg}:s={width}x{height}:d=0.1",
-                    "-vf", ",".join(vf_parts),
-                    "-frames:v", "1",
-                    str(target),
+        # 2) 无云端 API 且无真实实拍图时，输出克制清晰、绝不遮挡字幕安全区的极简场记板
+        if visual_source != "bible_photo_studio":
+            ffmpeg = find_media_binary("ffmpeg")
+            if ffmpeg:
+                palettes = [
+                    ("#11100d", "#f2c94c", "#241f14"),
+                    ("#0d1522", "#60a5fa", "#152236"),
+                    ("#1a1019", "#f472b6", "#2a1927"),
+                    ("#0d1b17", "#34d399", "#142b24"),
+                    ("#151820", "#cbd5e1", "#222734"),
+                    ("#1d140e", "#fb923c", "#2e1f15"),
                 ]
-                await asyncio.to_thread(subprocess.run, cmd, check=True)
-            finally:
-                for tf in tmp_files:
-                    try:
-                        if tf.exists():
-                            tf.unlink()
-                    except Exception:
-                        pass
-        else:
-            _write_minimal_png(target)
+                digest = hashlib.sha256(f"{prompt}|{opts}".encode("utf-8")).digest()
+                p_idx = (shot_idx - 1) % len(palettes) if shot_idx > 0 else (digest[0] % len(palettes))
+                bg, accent, card_bg = palettes[p_idx]
+
+                camera_motion = str(opts.get("camera_motion") or "微推镜头")
+                header_label = f"SHOT #{shot_idx:02d} · {shot_size} · {camera_motion}" if shot_idx > 0 else f"STORYBOARD · {shot_size}"
+                display_text = str(opts.get("visual_summary") or prompt).replace("[", "").replace("]", "")
+                body_desc = _wrap_chinese_lines(display_text, max_chars_per_line=15 if height > width else 24, max_lines=3)
+
+                # 严格限定在画幅上半安全区（y: 16%..56%），彻底避开底部 66%..76% 黄金字幕区！
+                card_x = max(28, int(width * 0.08))
+                card_y = max(36, int(height * 0.16))
+                card_w = int(width * 0.72) if height > width else (width - card_x * 2)
+                card_h = int(height * 0.36)
+
+                vf_parts = [
+                    f"drawbox=x={card_x}:y={card_y}:w={card_w}:h={card_h}:color={card_bg}@0.95:t=fill",
+                    f"drawbox=x={card_x}:y={card_y}:w={card_w}:h={card_h}:color={accent}@0.65:t=2",
+                    f"drawbox=x={card_x}:y={card_y}:w={card_w}:h=5:color={accent}@0.95:t=fill",
+                ]
+
+                font_path = _find_cjk_font_path()
+                tmp_files: list[Path] = []
+                if font_path:
+                    hdr_txt = target.with_suffix(".hdr.txt")
+                    body_txt = target.with_suffix(".body.txt")
+                    tip_txt = target.with_suffix(".tip.txt")
+                    hdr_txt.write_text(header_label, encoding="utf-8")
+                    body_txt.write_text(body_desc, encoding="utf-8")
+                    tip_txt.write_text("离线场记占位 · 请接入云端生图或上传圣经实拍图", encoding="utf-8")
+                    tmp_files.extend([hdr_txt, body_txt, tip_txt])
+                    hdr_esc = hdr_txt.as_posix().replace(":", r"\:")
+                    body_esc = body_txt.as_posix().replace(":", r"\:")
+                    tip_esc = tip_txt.as_posix().replace(":", r"\:")
+                    hdr_fs = 18 if height > width else 22
+                    body_fs = 16 if height > width else 20
+                    tip_fs = 13 if height > width else 15
+                    vf_parts.append(
+                        f"drawtext=fontfile='{font_path}':textfile='{hdr_esc}':fontcolor={accent}:fontsize={hdr_fs}:x={card_x + 16}:y={card_y + 20}"
+                    )
+                    vf_parts.append(
+                        f"drawtext=fontfile='{font_path}':textfile='{body_esc}':fontcolor=white@0.92:fontsize={body_fs}:line_spacing=8:x={card_x + 16}:y={card_y + 62}"
+                    )
+                    vf_parts.append(
+                        f"drawtext=fontfile='{font_path}':textfile='{tip_esc}':fontcolor=white@0.50:fontsize={tip_fs}:x={card_x + 16}:y={card_y + card_h - 32}"
+                    )
+
+                try:
+                    cmd = [
+                        ffmpeg, "-y", "-v", "error",
+                        "-f", "lavfi", "-i", f"color=c={bg}:s={width}x{height}:d=0.1",
+                        "-vf", ",".join(vf_parts),
+                        "-frames:v", "1",
+                        str(target),
+                    ]
+                    await asyncio.to_thread(subprocess.run, cmd, check=True)
+                finally:
+                    for tf in tmp_files:
+                        try:
+                            if tf.exists():
+                                tf.unlink()
+                        except Exception:
+                            pass
+            else:
+                _write_minimal_png(target)
 
         artifact = GeneratedMediaArtifact(
             local_path=target,
@@ -565,6 +689,7 @@ class MockImageAdapter(ImageAdapter):
                 "prompt": prompt[:200],
                 "anchor_count": len(anchor_images or []),
                 "control_opts": control_opts or {},
+                "visual_source": visual_source,
             },
         )
         usage = UsageCost(

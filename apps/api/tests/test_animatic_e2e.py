@@ -221,3 +221,91 @@ def test_redteam_animatic_empty_shots_409_and_budget_402(client) -> None:
     assert blocked_402.status_code == 402, blocked_402.text
     assert blocked_402.json()["error"]["code"] == "BUDGET_CIRCUIT_BREAKER"
     assert client.get(f"/api/v1/projects/{pid}/costs").json() == []
+
+
+def test_rev2_neural_stereo_tts_download_and_bible_photo_compositing(client, tmp_path: Path) -> None:
+    """Rev.2 专项验收：神经网络立体声配音 + 圣经实拍多机位影棚合成 + 一键下载 MP4 + 云端 Gemini 生图槽位就绪。"""
+    if not find_media_binary("ffmpeg"):
+        pytest.skip("本机未检测到 ffmpeg")
+
+    # 1. 验证供应商目录已默认启用 edge_tts 神经网络中文配音，且图像槽位支持 gemini 原生生图
+    provs = client.get("/api/v1/providers").json()["slots"]
+    tts_slot = next(s for s in provs if s["slot"] == "tts")
+    img_slot = next(s for s in provs if s["slot"] == "image")
+    assert tts_slot["provider"] == "edge_tts"
+    assert any(p["provider"] == "gemini" for p in img_slot["presets"])
+
+    # 2. 用 Pillow 生成一张含真实渐变纹理与影棚光影的产品测试图（非纯色块），挂载为圣经产品实拍锚图
+    from PIL import Image, ImageDraw
+
+    photo_path = tmp_path / "studio_product_photo.png"
+    im = Image.new("RGB", (600, 900), (14, 16, 22))
+    draw = ImageDraw.Draw(im)
+    for y in range(0, 900, 4):
+        c = int(14 + (y / 900.0) * 65)
+        draw.line([(0, y), (600, y)], fill=(c, int(c * 0.85), int(c * 0.55)), width=4)
+    draw.rectangle([150, 220, 450, 680], fill=(38, 42, 52), outline=(242, 201, 76), width=8)
+    draw.ellipse([220, 320, 380, 480], fill=(215, 168, 72))
+    im.save(photo_path, format="PNG")
+
+    mounted = client.post("/api/v1/media/mount", json={"path": str(photo_path), "license_status": "owned"})
+    assert mounted.status_code == 201, mounted.text
+    anchor_id = mounted.json()["media"]["id"]
+
+    p = client.post(
+        "/api/v1/projects",
+        json={
+            "title": "Rev2 真实摄影与立体声配音验收项目",
+            "blueprint_type": "product_ad",
+            "intake_source": "brief",
+            "target_platform": "douyin",
+            "aspect_ratio": "9:16",
+            "target_duration_ms": 12000,
+            "goal": "高客单转化",
+            "brief_text": "极光旗舰咖啡机实拍预演测试。",
+            "budget_cap_cny": 200.0,
+        },
+    )
+    assert p.status_code == 201
+    pid = p.json()["id"]
+
+    b = client.post(
+        f"/api/v1/projects/{pid}/bible-assets",
+        json={
+            "asset_type": "product",
+            "name": "AURORA X1 实拍主机",
+            "canonical_prompt": "哑光黑曜石钛金属机身",
+            "anchor_media_ids": [anchor_id],
+            "locked": True,
+        },
+    )
+    assert b.status_code == 201
+
+    plan = client.post(
+        f"/api/v1/projects/{pid}/plans/manual",
+        json={"script_text": "黑金暗场里，一束锐利光刀划过机身。十五巴压力萃出黄金油脂，定格旗舰品质。"},
+    )
+    vid = plan.json()["id"]
+
+    aud = client.post(
+        f"/api/v1/projects/{pid}/plans/{vid}/audio-lock",
+        json={"source_mode": "ai_tts", "voice_id": "zh_commercial_warm_male", "include_bgm": True},
+    )
+    assert aud.status_code == 200, aud.text
+
+    queued = client.post(f"/api/v1/projects/{pid}/animatic/render", json={"fps": 24})
+    assert queued.status_code == 202
+    rid = queued.json()["render_id"]
+    rec = _wait_animatic(client, pid, rid, timeout_s=45.0)
+    assert rec["status"] == "succeeded", rec
+    res = rec["result"]
+    assert res["visual_source"] == "bible_photo_studio"
+    assert res["is_mock_visual"] is False
+    assert res["audio_channels"] == 2
+    assert res["black_frame_count"] == 0
+
+    dl = client.get(f"/api/v1/projects/{pid}/animatic/{rid}/download")
+    assert dl.status_code == 200
+    assert dl.headers["content-type"].startswith("video/mp4")
+    assert "attachment" in dl.headers.get("content-disposition", "")
+    assert len(dl.content) > 10_000

@@ -700,6 +700,12 @@ export interface AnimaticRenderResult {
   subtitle_cues: SubtitleCueItem[];
   keyframes: KeyframeArtifactItem[];
   safe_zone: PlatformSafeZoneSpec;
+  visual_source?: string;
+  is_mock_visual?: boolean;
+  image_provider?: string;
+  image_model?: string;
+  tts_engine?: string;
+  audio_channels?: number;
 }
 
 export interface AnimaticRenderRecord {

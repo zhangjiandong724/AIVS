@@ -23,7 +23,9 @@ from app.providers.base import (
 from app.providers.cloud_adapters import (
     AnthropicLLMAdapter,
     ComfyUILocalImageAdapter,
+    EdgeNeuralTTSAdapter,
     GeminiLLMAdapter,
+    GeminiNativeImageAdapter,
     GeminiVisionAdapter,
     HttpMusicSFXAdapter,
     HttpVideoRouterAdapter,
@@ -95,10 +97,11 @@ PROVIDER_PRESETS: dict[ProviderSlot, list[dict[str, str]]] = {
         {"provider": "gemini", "label": "Google Gemini 2.5 Flash 原生视频理解", "base_url": "https://generativelanguage.googleapis.com/v1beta", "model_name": "gemini-2.5-flash"},
     ],
     "image": [
-        {"provider": "mock_offline", "label": "离线 FFmpeg 故事板帧引擎", "base_url": "", "model_name": "mock-image-v2"},
+        {"provider": "aggregator_gateway", "label": "多模型聚合网关（Token6688 / Seedream 5.5 / Nano Banana）", "base_url": "https://agentai.token6688.com/v1", "model_name": "seedream-5.5"},
+        {"provider": "gemini", "label": "Google Gemini 原生生图（支持圣经锚图一致参考）", "base_url": "https://generativelanguage.googleapis.com/v1beta", "model_name": "gemini-2.5-flash-image"},
+        {"provider": "openai_compat", "label": "OpenAI / 通用中转生图 API", "base_url": "https://api.openai.com/v1", "model_name": "gpt-image-1"},
         {"provider": "comfyui_local", "label": "本地 RTX 4080 ComfyUI (¥0 边际费)", "base_url": "http://127.0.0.1:8188", "model_name": "comfyui-flux-fp8"},
-        {"provider": "aggregator_gateway", "label": "多模型聚合网关（Seedream 5.5 / 可灵图 / GT Image）", "base_url": "https://agentai.token6688.com/v1", "model_name": "seedream-5.5"},
-        {"provider": "openai_compat", "label": "OpenAI 兼容生图 API", "base_url": "https://api.openai.com/v1", "model_name": "gpt-image-1"},
+        {"provider": "mock_offline", "label": "离线模式（优先圣经实拍多机位合成 / 无图则场记板）", "base_url": "", "model_name": "mock-image-v2"},
     ],
     "video": [
         {"provider": "mock_offline", "label": "离线视频工厂仿真驱动", "base_url": "", "model_name": "mock-video-v2"},
@@ -108,9 +111,10 @@ PROVIDER_PRESETS: dict[ProviderSlot, list[dict[str, str]]] = {
         {"provider": "veo", "label": "Google Veo 3 Fast (Phase 3)", "base_url": "https://generativelanguage.googleapis.com/v1beta", "model_name": "veo-3-fast"},
     ],
     "tts": [
-        {"provider": "mock_offline", "label": "离线 24kHz 精准时长语音引擎", "base_url": "", "model_name": "mock-tts-v2"},
+        {"provider": "edge_tts", "label": "微软神经网络真人中文配音（免费免 Key · 沉稳男声/优雅女声）", "base_url": "", "model_name": "edge-tts-free"},
         {"provider": "aggregator_gateway", "label": "多模型聚合网关（海螺克隆 2.8 / 豆包配音 3.0）", "base_url": "https://agentai.token6688.com/v1", "model_name": "hailuo-voice-2.8"},
         {"provider": "openai_compat", "label": "OpenAI 兼容 /audio/speech", "base_url": "https://api.openai.com/v1", "model_name": "tts-1"},
+        {"provider": "mock_offline", "label": "离线本机 SAPI5 语音兜底", "base_url": "", "model_name": "mock-tts-v2"},
     ],
     "music_sfx": [
         {"provider": "mock_offline", "label": "离线 SFX/BGM 音频合成引擎", "base_url": "", "model_name": "mock-sfx-v2"},
@@ -126,7 +130,7 @@ def _default_slot_configs(cfg: Settings) -> dict[ProviderSlot, SlotConfig]:
         "vision": SlotConfig(slot="vision", provider="mock_offline", model_name="mock-vision-v2", notes="离线模式直连 FFprobe 实测原片参数，云端优先 Gemini 原生视频"),
         "image": SlotConfig(slot="image", provider="mock_offline", model_name="mock-image-v2", notes="Phase 2.5/3.1 可热切本地 4080 ComfyUI Flux FP8（¥0/张）"),
         "video": SlotConfig(slot="video", provider="mock_offline", model_name="mock-video-v2", notes="严格受 Animatic-First 锁稿硬门禁保护"),
-        "tts": SlotConfig(slot="tts", provider="mock_offline", model_name="mock-tts-v2", notes="Audio-Locked 先配音定长核心槽位"),
+        "tts": SlotConfig(slot="tts", provider="edge_tts", model_name="edge-tts-free", notes="默认启用免费微软神经网络真人中文配音（免 Key · 支持沉稳男声/优雅女声，可热切云端 TTS）"),
         "music_sfx": SlotConfig(slot="music_sfx", provider="mock_offline", model_name="mock-sfx-v2", notes="Phase 4 接入三轨闪避混音与 SFX/BGM"),
     }
 
@@ -331,12 +335,21 @@ class ProviderRegistry:
                     base_url=cfg.base_url or self._settings.comfyui_base_url,
                     model_name=cfg.model_name or "comfyui-flux-fp8",
                 )
-            if p in ("openai_compat", "openai", "aggregator_gateway"):
-                return OpenAICompatImageAdapter(
-                    base_url=cfg.base_url or "https://api.openai.com/v1",
+            if p == "gemini":
+                return GeminiNativeImageAdapter(
                     api_key=cfg.api_key,
-                    model_name=cfg.model_name or "gpt-image-1",
+                    model_name=cfg.model_name or "gemini-2.5-flash-image",
+                    base_url=cfg.base_url or "https://generativelanguage.googleapis.com/v1beta",
                     timeout_sec=timeout,
+                )
+            if p in ("openai_compat", "openai", "aggregator_gateway"):
+                default_img_url = "https://agentai.token6688.com/v1" if p == "aggregator_gateway" else "https://api.openai.com/v1"
+                return OpenAICompatImageAdapter(
+                    base_url=cfg.base_url or default_img_url,
+                    api_key=cfg.api_key,
+                    model_name=cfg.model_name or ("seedream-5.5" if p == "aggregator_gateway" else "gpt-image-1"),
+                    timeout_sec=timeout,
+                    provider_label=p,
                 )
             raise ProviderConfigError(slot, cfg.provider, f"不支持的 Image 驱动类型：{cfg.provider}")
 
@@ -351,11 +364,14 @@ class ProviderRegistry:
             )
 
         if slot == "tts":
+            if p == "edge_tts":
+                return EdgeNeuralTTSAdapter(model_name=cfg.model_name or "edge-tts-free")
             if p == "mock_offline":
                 return MockAudioTTSAdapter(model_name=cfg.model_name or "mock-tts-v2")
             if p in ("openai_compat", "openai", "aggregator_gateway"):
+                default_tts_url = "https://agentai.token6688.com/v1" if p == "aggregator_gateway" else "https://api.openai.com/v1"
                 return OpenAICompatTTSAdapter(
-                    base_url=cfg.base_url or "https://api.openai.com/v1",
+                    base_url=cfg.base_url or default_tts_url,
                     api_key=cfg.api_key,
                     model_name=cfg.model_name or "tts-1",
                     timeout_sec=timeout,

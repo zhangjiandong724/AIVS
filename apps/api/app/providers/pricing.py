@@ -62,6 +62,8 @@ PRICING_CATALOG: dict[str, ModelPriceRule] = {
     "mock-image-v2": ModelPriceRule("mock-image-v2", "images", unit_cny=Decimal("0.15"), min_charge_cny=Decimal("0.15")),
     "comfyui-flux-fp8": ModelPriceRule("comfyui-flux-fp8", "images", unit_cny=Decimal("0.00"), is_local_free=True),
     "imagen-3.0-generate-002": ModelPriceRule("imagen-3.0-generate-002", "images", unit_cny=Decimal("0.22"), min_charge_cny=Decimal("0.22")),
+    "gemini-2.5-flash-image": ModelPriceRule("gemini-2.5-flash-image", "images", unit_cny=Decimal("0.20"), min_charge_cny=Decimal("0.20")),
+    "nano-banana-pro": ModelPriceRule("nano-banana-pro", "images", unit_cny=Decimal("0.22"), min_charge_cny=Decimal("0.22")),
     "gpt-image-1": ModelPriceRule("gpt-image-1", "images", unit_cny=Decimal("0.30"), min_charge_cny=Decimal("0.30")),
     "flux-pro-1.1": ModelPriceRule("flux-pro-1.1", "images", unit_cny=Decimal("0.29"), min_charge_cny=Decimal("0.29")),
     "seedream-5.5": ModelPriceRule("seedream-5.5", "images", unit_cny=Decimal("0.14"), min_charge_cny=Decimal("0.14")),

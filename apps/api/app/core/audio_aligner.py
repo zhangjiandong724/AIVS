@@ -94,18 +94,21 @@ def extract_spoken_script_text(script_text: str) -> tuple[str, list[str]]:
 
 
 def _tokenize_chinese_english_words(sentence: str) -> list[tuple[str, float]]:
-    """将中英文混合句切分为词/字元并赋予声学时长权重（中文单字 1.0，英文词 1.8，标点气口加权）。"""
+    """
+    将中英文混合句切分为词/字元并保留句内标点气口（严禁在后续切镜时丢失停顿或腰斩词组）：
+    中文单字 1.0，英文/数字词 1.4–3.2，逗号/分号停顿并入前词并保留标点供自然断镜吸附。
+    """
     tokens: list[tuple[str, float]] = []
-    for match in re.finditer(r"[A-Za-z0-9]+(?:['.-][A-Za-z0-9]+)*|[\u4e00-\u9fff]|[，、；,;:。！？!?]", sentence):
+    for match in re.finditer(r"[A-Za-z0-9]+(?:['.-][A-Za-z0-9]+)*|[\u4e00-\u9fff]|[，、；,;:：。！？!?]", sentence):
         tok = match.group(0)
         if tok in "。！？!?":
             if tokens:
                 prev_w, prev_wt = tokens[-1]
-                tokens[-1] = (prev_w, prev_wt + 2.6)
-        elif tok in "，、；,;:":
+                tokens[-1] = (prev_w + tok, prev_wt + 2.6)
+        elif tok in "，、；,;:：":
             if tokens:
                 prev_w, prev_wt = tokens[-1]
-                tokens[-1] = (prev_w, prev_wt + 1.3)
+                tokens[-1] = (prev_w + tok, prev_wt + 1.4)
         elif re.match(r"^[A-Za-z0-9]", tok):
             tokens.append((tok, max(1.4, min(3.2, len(tok) * 0.45))))
         else:
@@ -228,8 +231,13 @@ def build_audio_locked_atomic_shots(
     while ideal_count > 1 and ideal_count * 1500 > total_ms:
         ideal_count -= 1
 
-    # 优先贴近真实分句自然边界来切分镜头边界
+    # 优先贴近真实句尾（。！？）与子句停顿（，、；：）切分镜头，严禁硬按等长腰斩中文词组
     sentence_ends = [s.end_ms for s in aligned_sentences if 1500 <= s.end_ms <= total_ms - 1500]
+    clause_ends = [
+        w.end_ms
+        for w in aligned_words
+        if w.word and w.word[-1] in "，、；,;:：。！？!?" and 1500 <= w.end_ms <= total_ms - 1500
+    ]
 
     boundaries: list[int] = [0]
     cursor = 0
@@ -240,9 +248,19 @@ def build_audio_locked_atomic_shots(
         ideal_cut = int(round(cursor + (total_ms - cursor) / (remaining_shots + 1)))
         ideal_cut = max(min_allowed, min(max_allowed, ideal_cut))
 
-        # 吸附到距离 ideal_cut 最近（±650ms 内）且在合法区间 [min_allowed, max_allowed] 内的真实分句终点
-        candidates = [c for c in sentence_ends if min_allowed <= c <= max_allowed and abs(c - ideal_cut) <= 650]
-        chosen_cut = min(candidates, key=lambda c: abs(c - ideal_cut)) if candidates else ideal_cut
+        # 1) 优先吸附完整句尾（在合法 1.5s–5.0s 窗口内 ±1600ms）
+        sent_cands = [c for c in sentence_ends if min_allowed <= c <= max_allowed and abs(c - ideal_cut) <= 1600]
+        if sent_cands:
+            chosen_cut = min(sent_cands, key=lambda c: abs(c - ideal_cut))
+        else:
+            # 2) 次优吸附逗号/分号子句气口（在合法 1.5s–5.0s 窗口内 ±1600ms，严防腰斩词语）
+            clause_cands = [c for c in clause_ends if min_allowed <= c <= max_allowed and abs(c - ideal_cut) <= 1600]
+            if clause_cands:
+                chosen_cut = min(clause_cands, key=lambda c: abs(c - ideal_cut))
+            else:
+                # 3) 兜底吸附到最近的完整词尾，避免落在单字/英文词正中
+                word_cands = [w.end_ms for w in aligned_words if min_allowed <= w.end_ms <= max_allowed and abs(w.end_ms - ideal_cut) <= 450]
+                chosen_cut = min(word_cands, key=lambda c: abs(c - ideal_cut)) if word_cands else ideal_cut
         boundaries.append(chosen_cut)
         cursor = chosen_cut
     boundaries.append(total_ms)
@@ -273,7 +291,7 @@ def build_audio_locked_atomic_shots(
             if s_ms <= ((w.start_ms + w.end_ms) / 2.0) < e_ms
             or (i == len(boundaries) - 2 and w.end_ms == e_ms and ((w.start_ms + w.end_ms) / 2.0) >= s_ms)
         ]
-        narration = "".join(seg_words).strip()
+        narration = "".join(seg_words).strip().lstrip("，、；,;:：。！？!?").rstrip("，、；,;:：")
 
         if i == 0:
             label = "音频锁定 · 3秒钩子"
