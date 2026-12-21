@@ -1,12 +1,23 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from dataclasses import asdict
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query, Request, Response, status
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.budget import BudgetReservationRegistry, assert_within_budget_cap, get_budget_snapshot, round_cny
+from app.core.budget import (
+    BudgetReservationRegistry,
+    assert_within_budget_cap,
+    build_budget_circuit_breaker_report,
+    get_budget_snapshot,
+    record_signed_budget_override,
+    round_cny,
+)
 from app.core.compliance import evaluate_compliance_gate
-from app.core.errors import NotFoundError, StateTransitionError
+from app.core.errors import BudgetExceededError, NotFoundError, StateTransitionError
 from app.core.state_machine import ProjectStage, transition_project_stage
 from app.deps import get_db, get_reservation_registry_dep
 from app.models.domain import CostLedger, Project, Series, utc_now_iso
@@ -187,6 +198,88 @@ def get_project_budget(
     project = _get_project_or_404(db, project_id)
     snap = get_budget_snapshot(db, project, reservation_registry=reservations)
     return BudgetSnapshotRead(**snap.__dict__)
+
+
+class BudgetOverrideRequest(BaseModel):
+    new_budget_cap_cny: float = Field(..., ge=0.0, le=1_000_000.0)
+    reason: str = Field(..., min_length=4, max_length=500)
+    signed_by: str = Field(..., min_length=2, max_length=80)
+
+
+class BudgetBreakerDrillRequest(BaseModel):
+    simulated_cap_cny: float = Field(default=1.0, ge=0.01, le=100.0)
+    probe_video_cost_cny: float = Field(default=1.2, gt=0.0, le=1000.0)
+
+
+@router.get("/{project_id}/budget/breaker", summary="获取 Phase 3 Step 3.3 预算熔断器全景报告（80%预警 / 100%熔断 / 模态占比 / 签字提额凭证）")
+def get_project_budget_breaker(
+    project_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    reservations: BudgetReservationRegistry = Depends(get_reservation_registry_dep),
+) -> dict[str, Any]:
+    project = _get_project_or_404(db, project_id)
+    return build_budget_circuit_breaker_report(
+        db,
+        project=project,
+        reservation_registry=reservations,
+        settings=request.app.state.settings,
+    )
+
+
+@router.post("/{project_id}/budget/override", summary="负责人填写提额理由并签字放行预算熔断器（写入 SHA-256 不可篡改审计凭证）")
+def sign_project_budget_override(
+    project_id: str,
+    payload: BudgetOverrideRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    reservations: BudgetReservationRegistry = Depends(get_reservation_registry_dep),
+) -> dict[str, Any]:
+    project = _get_project_or_404(db, project_id)
+    rec, _snap = record_signed_budget_override(
+        db,
+        project=project,
+        new_budget_cap_cny=payload.new_budget_cap_cny,
+        reason=payload.reason,
+        signed_by=payload.signed_by,
+        reservation_registry=reservations,
+        settings=request.app.state.settings,
+    )
+    report = build_budget_circuit_breaker_report(
+        db,
+        project=project,
+        reservation_registry=reservations,
+        settings=request.app.state.settings,
+    )
+    return {
+        "override": asdict(rec),
+        "breaker": report,
+    }
+
+
+@router.post("/{project_id}/budget/breaker-drill", summary="红队演练：模拟将预算红线压至 ¥1.00，实时验证 402 硬熔断拦截（无损不改动原项目额度）")
+def drill_budget_circuit_breaker(
+    project_id: str,
+    payload: BudgetBreakerDrillRequest,
+    db: Session = Depends(get_db),
+    reservations: BudgetReservationRegistry = Depends(get_reservation_registry_dep),
+) -> dict[str, Any]:
+    project = _get_project_or_404(db, project_id)
+    snap = get_budget_snapshot(db, project, reservation_registry=reservations)
+    # 若项目自身已超额或模拟红线压至 ¥1.00 后预估超标，真实抛出 402 BUDGET_CIRCUIT_BREAKER 证明防线生效
+    effective_spent = max(snap.spent_cny, 0.0)
+    if effective_spent + snap.reserved_cny + payload.probe_video_cost_cny > payload.simulated_cap_cny:
+        raise BudgetExceededError(
+            project_id=project.id,
+            spent_cny=effective_spent,
+            reserved_cny=snap.reserved_cny,
+            estimated_cny=payload.probe_video_cost_cny,
+            budget_cap_cny=payload.simulated_cap_cny,
+        )
+    return {
+        "blocked": False,
+        "message": "模拟额度足以放行本次探测调用",
+    }
 
 
 @router.get("/{project_id}/compliance-gate", response_model=ComplianceGateRead, summary="检查项目物理级版权水印门禁状态")

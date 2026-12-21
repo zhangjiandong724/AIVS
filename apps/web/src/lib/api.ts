@@ -11,6 +11,8 @@ import type {
   BibleAssetItem,
   BibleAssetType,
   BlueprintType,
+  BudgetCircuitBreakerReport,
+  BudgetOverrideRecordItem,
   BudgetSnapshot,
   ClientOrderItem,
   ComplianceGate,
@@ -614,4 +616,24 @@ export const api = {
       `/api/v1/projects/${projectId}/shots/${shotId}/takes/${takeId}/waste`,
       { method: "POST", body: JSON.stringify({ wasted }) }
     ),
+
+  // Phase 3 Step 3.3: Budget Circuit Breaker & Signed Director Override
+  getBudgetBreaker: (projectId: string) =>
+    request<BudgetCircuitBreakerReport>(`/api/v1/projects/${projectId}/budget/breaker`),
+  signBudgetOverride: (
+    projectId: string,
+    body: { new_budget_cap_cny: number; reason: string; signed_by: string }
+  ) =>
+    request<{ override: BudgetOverrideRecordItem; breaker: BudgetCircuitBreakerReport }>(
+      `/api/v1/projects/${projectId}/budget/override`,
+      { method: "POST", body: JSON.stringify(body) }
+    ),
+  drillBudgetBreaker: (
+    projectId: string,
+    body?: { simulated_cap_cny?: number; probe_video_cost_cny?: number }
+  ) =>
+    request<{ blocked: boolean; message: string }>(`/api/v1/projects/${projectId}/budget/breaker-drill`, {
+      method: "POST",
+      body: JSON.stringify(body || { simulated_cap_cny: 1.0, probe_video_cost_cny: 1.2 }),
+    }),
 };

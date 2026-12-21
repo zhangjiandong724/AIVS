@@ -59,6 +59,7 @@ import { AtomicShotEditorPanel } from "./AtomicShotEditorPanel";
 import { AnimaticStudioPanel } from "./AnimaticStudioPanel";
 import { VramComfyStudioPanel } from "./VramComfyStudioPanel";
 import { VideoFactoryPanel } from "./VideoFactoryPanel";
+import { BudgetBreakerPanel } from "./BudgetBreakerPanel";
 
 interface ProjectWorkbenchViewProps {
   project: ProjectItem;
@@ -921,6 +922,38 @@ export function ProjectWorkbenchView({
               </div>
             )}
 
+            {/* Phase 3 Step 3.3 全局常驻预算熔断守卫条（80% 黄牌预警 / 100% 硬熔断） */}
+            {budget && (budget.circuit_broken_100pct || budget.warning_80pct) && (
+              <div
+                role="alert"
+                className={`mx-6 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-[12.5px] ${
+                  budget.circuit_broken_100pct
+                    ? "border-[rgba(248,113,113,0.55)] bg-[var(--danger-surface)] text-[#fecaca]"
+                    : "border-[rgba(245,158,11,0.5)] bg-[var(--warn-surface)] text-amber-200"
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  {budget.circuit_broken_100pct ? (
+                    <ShieldAlert className="h-4 w-4 shrink-0 text-[var(--danger)]" />
+                  ) : (
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--warn)]" />
+                  )}
+                  <span>
+                    {budget.circuit_broken_100pct
+                      ? `预算硬熔断（${budget.usage_pct.toFixed(1)}% · 已耗 ${formatCny(budget.spent_cny)} / 红线 ${formatCny(budget.budget_cap_cny)}）：系统已物理阻断所有付费生图/配音/视频抽卡，需负责人填理由签字提额！`
+                      : `预算 80% 黄牌预警（${budget.usage_pct.toFixed(1)}% · 剩余 ${formatCny(budget.remaining_cny)}）：请严控废片率并优先使用 720p Draft 与本地 4080 零云费管线。`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenRaiseBudgetModal(project)}
+                  className="btn-mercury rounded-lg px-3 py-1 text-[12px] font-semibold"
+                >
+                  负责人签字提额放行
+                </button>
+              </div>
+            )}
+
             {/* 大类内嵌子目栏（窄屏顶部横轨，宽屏左侧 148px 竖栏） + 单步结构化操作区 */}
             <div className="flex min-h-0 flex-1 flex-col xl:flex-row">
               <div className="flex gap-1.5 overflow-x-auto border-b border-[var(--border-subtle)] bg-[#0c0d10] px-4 py-2.5 xl:w-[148px] xl:shrink-0 xl:flex-col xl:border-b-0 xl:border-r xl:p-3">
@@ -1092,63 +1125,21 @@ export function ProjectWorkbenchView({
                 )}
 
                 {activeStepId === "step1" && activeSubId === "budget" && budget && (
-                  <div className="max-w-3xl space-y-5">
-                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div>
-                          <div className="flex items-center gap-2 text-[13px] text-[var(--text-muted)]">
-                            <Wallet className="h-4 w-4 text-[var(--accent)]" />
-                            算力预算与 25% 熔断红线
-                          </div>
-                          <div className="tabular mt-1.5 text-[24px] font-semibold text-[var(--text-primary)]">
-                            已耗 {formatCny(budget.spent_cny)}{" "}
-                            <span className="text-[14px] font-normal text-[var(--text-muted)]">
-                              / 红线 {formatCny(budget.budget_cap_cny)}（剩余 {formatCny(budget.remaining_cny)}）
-                            </span>
-                          </div>
-                        </div>
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => onOpenRaiseBudgetModal(project)}
-                            className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-[13px] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
-                          >
-                            负责人提额
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onOpenAddCostModal(project.id, project.stage)}
-                            className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-[13px] font-semibold text-[var(--accent-ink)]"
-                          >
-                            登记费用 / 测熔断
-                          </button>
-                        </div>
-                      </div>
-                      <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-[#090a0d]">
-                        <div
-                          className={`h-full ${
-                            budget.circuit_broken_100pct
-                              ? "bg-[var(--danger)]"
-                              : budget.warning_80pct
-                                ? "bg-[var(--warn)]"
-                                : "bg-[var(--accent)]"
-                          }`}
-                          style={{ width: `${Math.min(100, budget.usage_pct)}%` }}
-                        />
-                      </div>
-                    </div>
+                  <div className="max-w-4xl space-y-5">
+                    <BudgetBreakerPanel
+                      project={project}
+                      costs={costs}
+                      refreshNonce={detailRefreshNonce}
+                      onOpenRaiseBudgetModal={onOpenRaiseBudgetModal}
+                      onOpenAddCostModal={onOpenAddCostModal}
+                      onOpenNewOrderModal={onOpenNewOrderModal}
+                      onNotify={onNotify}
+                    />
 
                     <div className="flex items-center justify-between">
                       <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">
                         算力账本明细（{costs.length} 笔）
                       </h3>
-                      <button
-                        type="button"
-                        onClick={onOpenNewOrderModal}
-                        className="text-[13px] text-[var(--accent)] hover:underline"
-                      >
-                        + 绑定新商业订单
-                      </button>
                     </div>
 
                     <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">

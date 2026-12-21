@@ -665,54 +665,118 @@ export function RaiseBudgetModal({
   onNotify: (msg: string, tone?: "info" | "ok" | "error") => void;
 }) {
   const [newCap, setNewCap] = useState(Math.max(project.budget_cap_cny + 200, 300));
+  const [reason, setReason] = useState("");
+  const [signedBy, setSignedBy] = useState("制片总监");
   const [busy, setBusy] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (reason.trim().length < 4) {
+      onNotify("请填写不少于 4 个字的提额业务理由", "error");
+      return;
+    }
+    if (signedBy.trim().length < 2) {
+      onNotify("请填写项目负责人签字确认", "error");
+      return;
+    }
     setBusy(true);
     try {
-      await api.updateProject(project.id, { budget_cap_cny: newCap });
+      const res = await api.signBudgetOverride(project.id, {
+        new_budget_cap_cny: newCap,
+        reason: reason.trim(),
+        signed_by: signedBy.trim(),
+      });
       await onSaved();
-      onNotify(`已将项目算力红线提额至 ¥${newCap.toFixed(2)}`, "ok");
+      onNotify(
+        `负责人 [${res.override.signed_by}] 已签字放行：红线调至 ¥${newCap.toFixed(2)}（凭证 ${res.override.signature_sha256.slice(0, 10)}）`,
+        "ok"
+      );
       onClose();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "提额失败", "error");
+      onNotify(err instanceof Error ? err.message : "签字提额失败", "error");
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <ModalFrame title="负责人手动提额放行" onClose={onClose}>
+    <ModalFrame title="负责人填理由签字提额放行（预算熔断器解锁）" onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-4">
-        <p className="text-[13px] text-[var(--text-secondary)]">
-          项目「{project.title}」当前算力红线为 ¥{project.budget_cap_cny.toFixed(2)}。调整后熔断器将立即按新红线放行。
+        <p className="text-[13px] leading-relaxed text-[var(--text-secondary)]">
+          项目「{project.title}」当前算力红线为{" "}
+          <span className="tabular font-semibold text-[var(--accent-bright)]">¥{project.budget_cap_cny.toFixed(2)}</span>
+          。所有提额操作均会生成不可篡改 SHA-256 签字审计凭证并写入账本。
         </p>
+
         <div>
-          <label className="mb-1.5 block text-[13px] font-medium text-[var(--text-secondary)]">新算力预算红线（元）</label>
-          <input
-            type="number"
-            min={0}
-            step="50"
-            value={newCap}
-            onChange={(e) => setNewCap(Number(e.target.value))}
-            className="tabular w-full px-3 py-2"
+          <label className="mb-1.5 block text-[13px] font-medium text-[var(--text-secondary)]">
+            新算力预算红线（元）
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="number"
+              min={0}
+              step="50"
+              value={newCap}
+              onChange={(e) => setNewCap(Number(e.target.value))}
+              className="tabular flex-1 px-3 py-2"
+            />
+            {[100, 300, 500].map((inc) => (
+              <button
+                key={inc}
+                type="button"
+                onClick={() => setNewCap(Number((project.budget_cap_cny + inc).toFixed(2)))}
+                className="rounded-lg border border-[var(--border-strong)] bg-[#0b0c10] px-2.5 py-2 text-[12px] text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-white"
+              >
+                +¥{inc}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <label className="mb-1.5 block text-[13px] font-medium text-[var(--text-secondary)]">
+            提额理由（必填，至少 4 字）
+          </label>
+          <textarea
+            required
+            minLength={4}
+            rows={3}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="例如：客户确认追加 3 组 15Bar 高速微距英雄镜头，批准释放合同 25% 算力预算..."
+            className="w-full px-3 py-2 text-[13px]"
           />
         </div>
+
+        <div>
+          <label className="mb-1.5 block text-[13px] font-medium text-[var(--text-secondary)]">
+            项目负责人签字确认（必填）
+          </label>
+          <input
+            required
+            minLength={2}
+            value={signedBy}
+            onChange={(e) => setSignedBy(e.target.value)}
+            placeholder="输入负责人姓名或头衔，例如：制片总监"
+            className="w-full px-3 py-2 text-[13px]"
+          />
+        </div>
+
         <div className="flex justify-end gap-2.5 border-t border-[var(--border-subtle)] pt-4">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-[var(--border-strong)] px-4 py-2 text-[14px] text-[var(--text-secondary)]"
+            className="rounded-lg border border-[var(--border-strong)] px-4 py-2 text-[13px] text-[var(--text-secondary)]"
           >
             取消
           </button>
           <button
             type="submit"
             disabled={busy}
-            className="rounded-lg bg-[var(--accent)] px-4 py-2 text-[14px] font-semibold text-[var(--accent-ink)]"
+            className="btn-mercury rounded-xl px-5 py-2 text-[13px] font-semibold disabled:opacity-50"
           >
-            确认提额
+            {busy ? "签字落账中..." : "签字确认并解除熔断"}
           </button>
         </div>
       </form>

@@ -912,3 +912,40 @@ export interface VideoFactoryOverviewResponse {
   shots: FactoryShotItem[];
   waste_summary: WasteAnalyticsSummary;
 }
+
+export interface BudgetOverrideRecordItem {
+  override_id: string;
+  project_id: string;
+  previous_cap_cny: number;
+  new_cap_cny: number;
+  delta_cny: number;
+  spent_at_override_cny: number;
+  reason: string;
+  signed_by: string;
+  signed_at: string;
+  signature_sha256: string;
+}
+
+export interface BudgetCircuitBreakerReport {
+  snapshot: BudgetSnapshot;
+  status_level: "healthy" | "warning_80" | "circuit_broken";
+  status_label: string;
+  warning_threshold_pct: number;
+  default_quote_ratio_pct: number;
+  default_25pct_cap_cny: number | null;
+  breakdown_by_adapter: Array<{
+    adapter_type: string;
+    amount_cny: number;
+    share_pct: number;
+  }>;
+  order_financials: {
+    quote_cny: number;
+    deposit_cny: number;
+    spent_cny: number;
+    wasted_take_cny: number;
+    gross_profit_cny: number;
+    gross_margin_pct: number;
+    compute_cost_ratio_pct: number;
+  } | null;
+  overrides: BudgetOverrideRecordItem[];
+}

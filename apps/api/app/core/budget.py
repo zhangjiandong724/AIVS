@@ -1,16 +1,21 @@
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import threading
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from decimal import Decimal, ROUND_HALF_UP
+from pathlib import Path
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
-from app.core.errors import BudgetExceededError
-from app.models.domain import ClientOrder, CostLedger, PlanVersion, Project, Shot, ShotTake
+from app.core.config import Settings, get_settings
+from app.core.errors import BudgetExceededError, ConflictError
+from app.models.domain import ClientOrder, CostLedger, PlanVersion, Project, Shot, ShotTake, utc_now_iso
 
 CENT = Decimal("0.01")
 
@@ -234,4 +239,183 @@ def compute_order_financials(db: Session, order: ClientOrder, project: Project) 
         "gross_profit_cny": round_cny(gross_profit),
         "gross_margin_pct": gross_margin_pct,
         "compute_cost_ratio_pct": compute_cost_ratio_pct,
+    }
+
+
+# ============================================================================
+# Phase 3 · Step 3.3：预算熔断器审计凭证与负责人签字提额闭环
+# ============================================================================
+@dataclass(frozen=True)
+class BudgetOverrideRecord:
+    override_id: str
+    project_id: str
+    previous_cap_cny: float
+    new_cap_cny: float
+    delta_cny: float
+    spent_at_override_cny: float
+    reason: str
+    signed_by: str
+    signed_at: str
+    signature_sha256: str
+
+
+_OVERRIDE_FILE_LOCK = threading.RLock()
+
+
+def _overrides_file_path(settings: Settings | None = None) -> Path:
+    cfg = settings or get_settings()
+    cfg.ensure_storage_layout()
+    return cfg.resolved_storage_dir / "budget_overrides.json"
+
+
+def list_budget_overrides(project_id: str, *, settings: Settings | None = None) -> list[dict[str, Any]]:
+    path = _overrides_file_path(settings)
+    with _OVERRIDE_FILE_LOCK:
+        if not path.is_file():
+            return []
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        items = raw.get("overrides", []) if isinstance(raw, dict) else []
+        matched = [x for x in items if isinstance(x, dict) and x.get("project_id") == project_id]
+        matched.sort(key=lambda x: str(x.get("signed_at") or ""), reverse=True)
+        return matched
+
+
+def record_signed_budget_override(
+    db: Session,
+    *,
+    project: Project,
+    new_budget_cap_cny: float,
+    reason: str,
+    signed_by: str,
+    reservation_registry: BudgetReservationRegistry | None = None,
+    settings: Settings | None = None,
+) -> tuple[BudgetOverrideRecord, BudgetSnapshot]:
+    """
+    Phase 3 Step 3.3 负责人签字提额闭环：
+    1. 强制校验非空提额理由与负责人签名；
+    2. 写入不可篡改 SHA-256 签名凭证至 storage/budget_overrides.json；
+    3. 原子更新 projects.budget_cap_cny 并立刻返回最新预算快照（解除 100% 熔断状态）。
+    """
+    clean_reason = reason.strip()
+    clean_signer = signed_by.strip()
+    if len(clean_reason) < 4:
+        raise ConflictError("提额理由不能少于 4 个字，请写明业务变更或增补镜头原因。")
+    if len(clean_signer) < 2:
+        raise ConflictError("必须填写项目负责人签名才可放行预算提额。")
+
+    new_cap = round_cny(max(0.0, float(new_budget_cap_cny)))
+    prev_cap = round_cny(project.budget_cap_cny)
+    snap_before = get_budget_snapshot(db, project, reservation_registry=reservation_registry)
+
+    now = utc_now_iso()
+    override_id = f"bov_{uuid.uuid4().hex[:12]}"
+    sig_payload = f"{override_id}|{project.id}|{prev_cap:.2f}->{new_cap:.2f}|{clean_signer}|{clean_reason}|{now}"
+    sig_hash = hashlib.sha256(sig_payload.encode("utf-8")).hexdigest()
+
+    rec = BudgetOverrideRecord(
+        override_id=override_id,
+        project_id=project.id,
+        previous_cap_cny=prev_cap,
+        new_cap_cny=new_cap,
+        delta_cny=round_cny(new_cap - prev_cap),
+        spent_at_override_cny=snap_before.spent_cny,
+        reason=clean_reason,
+        signed_by=clean_signer,
+        signed_at=now,
+        signature_sha256=sig_hash,
+    )
+
+    project.budget_cap_cny = new_cap
+    project.updated_at = now
+    db.add(project)
+    db.commit()
+    db.refresh(project)
+
+    path = _overrides_file_path(settings)
+    with _OVERRIDE_FILE_LOCK:
+        existing: list[dict[str, Any]] = []
+        if path.is_file():
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict) and isinstance(raw.get("overrides"), list):
+                    existing = list(raw["overrides"])
+            except Exception:
+                existing = []
+        existing.append(asdict(rec))
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps({"version": 1, "overrides": existing}, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+
+    snap_after = get_budget_snapshot(db, project, reservation_registry=reservation_registry)
+    return rec, snap_after
+
+
+def build_budget_circuit_breaker_report(
+    db: Session,
+    *,
+    project: Project,
+    reservation_registry: BudgetReservationRegistry | None = None,
+    settings: Settings | None = None,
+) -> dict[str, Any]:
+    """构建 Phase 3 Step 3.3 预算熔断器全景报告：状态等级、分模态实耗占比、订单毛利与签字提额历史。"""
+    snap = get_budget_snapshot(db, project, reservation_registry=reservation_registry)
+
+    rows = db.execute(
+        select(CostLedger.adapter_type, CostLedger.amount_cny).where(CostLedger.project_id == project.id)
+    ).all()
+    by_type_dec: dict[str, Decimal] = {}
+    for atype, amt in rows:
+        key = str(atype or "manual")
+        by_type_dec[key] = by_type_dec.get(key, Decimal("0.00")) + _to_dec(amt)
+
+    total_spent_dec = _to_dec(snap.spent_cny)
+    breakdown = []
+    for atype, dec_amt in sorted(by_type_dec.items(), key=lambda kv: kv[1], reverse=True):
+        pct = float((dec_amt / total_spent_dec * Decimal("100")).quantize(CENT, rounding=ROUND_HALF_UP)) if total_spent_dec > 0 else 0.0
+        breakdown.append(
+            {
+                "adapter_type": atype,
+                "amount_cny": round_cny(dec_amt),
+                "share_pct": pct,
+            }
+        )
+
+    order = (
+        db.execute(
+            select(ClientOrder)
+            .where(ClientOrder.project_id == project.id, ClientOrder.status != "cancelled")
+            .order_by(ClientOrder.created_at.desc())
+            .limit(1)
+        )
+        .scalars()
+        .first()
+    )
+    order_fin = compute_order_financials(db, order, project) if order else None
+    default_25pct_cap = round_cny(order.quote_cny * get_settings().default_order_budget_ratio) if order else None
+
+    if snap.circuit_broken_100pct:
+        status_level = "circuit_broken"
+        status_label = "100% 硬熔断拦截中（需负责人签字提额）"
+    elif snap.warning_80pct:
+        status_level = "warning_80"
+        status_label = "80% 黄牌预警（请控废片率或预备提额）"
+    else:
+        status_level = "healthy"
+        status_label = "算力水位健康（安全运行中）"
+
+    overrides = list_budget_overrides(project.id, settings=settings)
+
+    return {
+        "snapshot": asdict(snap),
+        "status_level": status_level,
+        "status_label": status_label,
+        "warning_threshold_pct": int(round(get_settings().budget_warning_ratio * 100)),
+        "default_quote_ratio_pct": int(round(get_settings().default_order_budget_ratio * 100)),
+        "default_25pct_cap_cny": default_25pct_cap,
+        "breakdown_by_adapter": breakdown,
+        "order_financials": order_fin,
+        "overrides": overrides,
     }
