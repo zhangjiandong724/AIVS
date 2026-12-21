@@ -52,6 +52,10 @@ import type {
   UpscaleFactoryOverviewResponse,
   UpscaleInterpMode,
   AudioMixConfigItem,
+  MasterAspectRatio,
+  MasterPackagingOverviewResponse,
+  PackagingTemplateId,
+  ReframeStrategy,
   SfxPresetId,
   TimelineOverviewResponse,
 } from "./types";
@@ -761,5 +765,41 @@ export const api = {
   getAudioWaveform: (projectId: string, mediaId: string, buckets = 72) =>
     request<{ media_id: string; duration_ms: number; peaks: number[] }>(
       `/api/v1/projects/${projectId}/timeline/audio/${mediaId}/waveform?buckets=${buckets}`
+    ),
+
+  // Phase 4 Step 4.2: Multi-Aspect Commercial Packaging & RTX 4080 NVENC Master Render
+  getMastersOverview: (projectId: string) =>
+    request<MasterPackagingOverviewResponse>(`/api/v1/projects/${projectId}/masters`),
+  submitMastersRender: (
+    projectId: string,
+    body: {
+      aspects: MasterAspectRatio[];
+      template_id: PackagingTemplateId;
+      reframe_strategy?: ReframeStrategy;
+      codec?: "h264_nvenc" | "hevc_nvenc";
+      brand_tagline?: string;
+      require_clean_master?: boolean;
+      fps?: number;
+    }
+  ) =>
+    request<{
+      job_id: string;
+      status: string;
+      project_id: string;
+      aspects: MasterAspectRatio[];
+      template_id: PackagingTemplateId;
+      watermark_enforced: boolean;
+      requires_local_gpu: boolean;
+      sse_url: string;
+    }>(`/api/v1/projects/${projectId}/masters/render`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  masterDownloadUrl: (projectId: string, mediaId: string) =>
+    `${API_BASE}/api/v1/projects/${projectId}/masters/${mediaId}/download`,
+  openMasterLocalPlayer: (projectId: string, mediaId: string) =>
+    request<{ ok: boolean; media_id: string; message: string }>(
+      `/api/v1/projects/${projectId}/masters/${mediaId}/open-local`,
+      { method: "POST" }
     ),
 };

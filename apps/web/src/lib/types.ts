@@ -1153,3 +1153,78 @@ export interface TimelineOverviewResponse {
   timeline: AIVSTimelineIRItem;
   sfx_presets: SfxPresetItem[];
 }
+
+export type PackagingTemplateId =
+  | "obsidian_gold_luxury"
+  | "editorial_minimal_clean"
+  | "high_impact_conversion"
+  | "pure_clean_master";
+
+export type MasterAspectRatio = "9:16" | "16:9" | "1:1";
+export type ReframeStrategy = "blur_pillarbox" | "smart_crop";
+
+export interface PackagingTemplateItem {
+  id: PackagingTemplateId;
+  label: string;
+  subtitle: string;
+  remotion_composition_id: string;
+  accent_hex: string;
+  show_subtitles: boolean;
+  show_callout_cards: boolean;
+  show_packshot: boolean;
+}
+
+export interface RenderedMasterArtifactItem {
+  aspect_ratio: MasterAspectRatio;
+  width: number;
+  height: number;
+  fps: number;
+  duration_ms: number;
+  size_bytes: number;
+  bitrate_mbps: number | null;
+  encoder: string;
+  media_id: string;
+  stream_url: string;
+  download_url: string;
+  black_frame_count: number;
+  integrated_lufs: number | null;
+  true_peak_dbtp: number | null;
+  lufs_within_spec: boolean;
+  true_peak_within_spec: boolean;
+  watermark_burned: boolean;
+  qc_passed: boolean;
+  elapsed_ms: number;
+}
+
+export interface MasterRenderBatchItem {
+  batch_id: string;
+  job_id: string;
+  project_id: string;
+  template_id: PackagingTemplateId;
+  template_label: string;
+  reframe_strategy: ReframeStrategy;
+  codec: "h264_nvenc" | "hevc_nvenc";
+  brand_tagline: string;
+  audio_source: string;
+  watermark_burned: boolean;
+  all_qc_passed: boolean;
+  total_elapsed_ms: number;
+  rendered_at: string;
+  artifacts: RenderedMasterArtifactItem[];
+}
+
+export interface MasterPackagingOverviewResponse {
+  project_id: string;
+  project_title: string;
+  target_platform: string;
+  has_timeline_ir: boolean;
+  has_three_track_master_audio: boolean;
+  audio_master_lufs: number | null;
+  watermark_enforced: boolean;
+  blocked_license_count: number;
+  h264_nvenc_available: boolean;
+  hevc_nvenc_available: boolean;
+  gpu_name: string;
+  templates: PackagingTemplateItem[];
+  batches: MasterRenderBatchItem[];
+}

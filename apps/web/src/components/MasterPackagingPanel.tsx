@@ -1,0 +1,581 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  CheckCircle2,
+  Cpu,
+  Download,
+  ExternalLink,
+  Film,
+  Monitor,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+  Square,
+  Wand2,
+} from "lucide-react";
+import { API_BASE, ApiClientError, api, mediaAbsoluteUrl } from "@/lib/api";
+import { formatBytes } from "@/lib/labels";
+import type {
+  MasterAspectRatio,
+  MasterPackagingOverviewResponse,
+  PackagingTemplateId,
+  ProjectItem,
+  ReframeStrategy,
+  RenderedMasterArtifactItem,
+} from "@/lib/types";
+
+interface MasterPackagingPanelProps {
+  project: ProjectItem;
+  onRefreshAll: () => Promise<void>;
+  onNotify: (msg: string, tone?: "info" | "ok" | "error") => void;
+}
+
+const ASPECT_CARDS: Array<{
+  id: MasterAspectRatio;
+  label: string;
+  dims: string;
+  desc: string;
+}> = [
+  { id: "9:16", label: "9:16 竖屏主版", dims: "1080 × 1920", desc: "抖音 / 小红书 / 视频号" },
+  { id: "16:9", label: "16:9 横屏大片", dims: "1920 × 1080", desc: "官网 / 展厅 / YouTube" },
+  { id: "1:1", label: "1:1 方形主图", dims: "1080 × 1080", desc: "电商详情 / 信息流投放" },
+];
+
+export function MasterPackagingPanel({
+  project,
+  onRefreshAll,
+  onNotify,
+}: MasterPackagingPanelProps) {
+  const [overview, setOverview] = useState<MasterPackagingOverviewResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const [selectedAspects, setSelectedAspects] = useState<MasterAspectRatio[]>(["9:16", "16:9", "1:1"]);
+  const [templateId, setTemplateId] = useState<PackagingTemplateId>("obsidian_gold_luxury");
+  const [reframe, setReframe] = useState<ReframeStrategy>("blur_pillarbox");
+  const [codec, setCodec] = useState<"h264_nvenc" | "hevc_nvenc">("h264_nvenc");
+  const [brandTagline, setBrandTagline] = useState("精工黑金 · 重新定义私享咖啡馆");
+  const [requireClean, setRequireClean] = useState(true);
+
+  const [activeBatchId, setActiveBatchId] = useState<string | null>(null);
+  const [activeAspect, setActiveAspect] = useState<MasterAspectRatio>("9:16");
+
+  const [renderJobId, setRenderJobId] = useState<string | null>(null);
+  const [renderProgress, setRenderProgress] = useState(0);
+  const [renderStatus, setRenderStatus] = useState("");
+
+  const loadOverview = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await api.getMastersOverview(project.id);
+      setOverview(res);
+      if (res.batches.length > 0) {
+        const latest = res.batches[0];
+        setActiveBatchId((prev) => (prev && res.batches.some((b) => b.batch_id === prev) ? prev : latest.batch_id));
+        if (latest.artifacts.length > 0) {
+          setActiveAspect((prev) =>
+            latest.artifacts.some((a) => a.aspect_ratio === prev) ? prev : latest.artifacts[0].aspect_ratio
+          );
+        }
+      }
+    } catch (err) {
+      onNotify(err instanceof ApiClientError ? err.message : "加载多比例母版包装总览失败", "error");
+    } finally {
+      setLoading(false);
+    }
+  }, [onNotify, project.id]);
+
+  useEffect(() => {
+    void loadOverview();
+  }, [loadOverview]);
+
+  useEffect(() => {
+    if (!renderJobId) return;
+    let closed = false;
+    const es = new EventSource(`${API_BASE}/api/v1/jobs/events?job_id=${renderJobId}`);
+
+    const finish = async (ok: boolean, msg?: string) => {
+      if (closed) return;
+      closed = true;
+      es.close();
+      setRenderJobId(null);
+      if (ok) {
+        setRenderProgress(100);
+        setRenderStatus(msg || "多比例商用母版全部渲染完成，FFprobe / 0黑帧 / -14 LUFS 终检达标！");
+        onNotify("RTX 4080 多比例商用母版渲染完成！", "ok");
+        await loadOverview();
+        await onRefreshAll();
+      } else {
+        setRenderStatus(msg || "母版渲染失败");
+        onNotify(msg || "多比例母版渲染失败", "error");
+      }
+    };
+
+    es.addEventListener("progress", (ev: MessageEvent) => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (typeof d.progress_pct === "number") setRenderProgress(d.progress_pct);
+        if (typeof d.message === "string") setRenderStatus(d.message);
+      } catch {
+        // ignore
+      }
+    });
+    es.addEventListener("completed", () => void finish(true));
+    es.addEventListener("failed", (ev: MessageEvent) => {
+      try {
+        const d = JSON.parse(ev.data);
+        void finish(false, d.error_message || "渲染异常");
+      } catch {
+        void finish(false);
+      }
+    });
+
+    const poll = window.setInterval(async () => {
+      if (closed) return;
+      try {
+        const j = await api.getJob(renderJobId);
+        setRenderProgress(j.progress_pct || 0);
+        if (j.status === "succeeded") void finish(true);
+        else if (j.status === "failed" || j.status === "cancelled") {
+          void finish(false, j.error_message || `任务状态：${j.status}`);
+        }
+      } catch {
+        // ignore
+      }
+    }, 1500);
+
+    return () => {
+      closed = true;
+      es.close();
+      window.clearInterval(poll);
+    };
+  }, [loadOverview, onNotify, onRefreshAll, renderJobId]);
+
+  const toggleAspect = (aspect: MasterAspectRatio) => {
+    setSelectedAspects((prev) => {
+      if (prev.includes(aspect)) {
+        return prev.length > 1 ? prev.filter((a) => a !== aspect) : prev;
+      }
+      return [...prev, aspect];
+    });
+  };
+
+  const handleLaunchRender = async () => {
+    try {
+      setRenderProgress(4);
+      setRenderStatus(`提交 ${selectedAspects.join(" / ")} 多比例母版至 RTX 4080 NVENC 渲染队列...`);
+      const res = await api.submitMastersRender(project.id, {
+        aspects: selectedAspects,
+        template_id: templateId,
+        reframe_strategy: reframe,
+        codec,
+        brand_tagline: brandTagline,
+        require_clean_master: requireClean,
+        fps: 30,
+      });
+      setRenderJobId(res.job_id);
+      onNotify(`已启动 ${res.aspects.join(" / ")} 三规格商用母版渲染`, "info");
+    } catch (err) {
+      setRenderProgress(0);
+      setRenderStatus("");
+      onNotify(err instanceof ApiClientError ? err.message : "发起母版渲染失败", "error");
+    }
+  };
+
+  const handleOpenLocalPlayer = async (mediaId: string) => {
+    try {
+      const res = await api.openMasterLocalPlayer(project.id, mediaId);
+      onNotify(res.message, "ok");
+    } catch (err) {
+      onNotify(err instanceof ApiClientError ? err.message : "调用本机播放器失败", "error");
+    }
+  };
+
+  const activeBatch = useMemo(() => {
+    if (!overview || overview.batches.length === 0) return null;
+    return overview.batches.find((b) => b.batch_id === activeBatchId) || overview.batches[0];
+  }, [activeBatchId, overview]);
+
+  const activeArtifact: RenderedMasterArtifactItem | null = useMemo(() => {
+    if (!activeBatch || activeBatch.artifacts.length === 0) return null;
+    return activeBatch.artifacts.find((a) => a.aspect_ratio === activeAspect) || activeBatch.artifacts[0];
+  }, [activeAspect, activeBatch]);
+
+  if (loading && !overview) {
+    return (
+      <div className="flex items-center justify-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-16 text-[13.5px] text-[var(--text-muted)]">
+        <RefreshCw className="mr-2 h-4 w-4 animate-spin text-[var(--accent)]" />
+        正在加载 Remotion 兼容包装模板库与 RTX 4080 NVENC 多比例渲染工厂...
+      </div>
+    );
+  }
+
+  if (!overview) return null;
+
+  return (
+    <div className="space-y-5">
+      {/* 1. 顶部多比例母版总控台 */}
+      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[#0f1014] p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--accent-surface)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--accent-bright)]">
+                <Cpu className="h-3.5 w-3.5" />
+                {overview.gpu_name} · {overview.h264_nvenc_available ? "NVENC 硬件加速" : "CPU 编码"}
+              </span>
+              {overview.has_three_track_master_audio ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-[11.5px] font-medium text-emerald-300">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  三轨广播母带就绪 ({overview.audio_master_lufs?.toFixed(2)} LUFS)
+                </span>
+              ) : (
+                <span className="rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-0.5 text-[11.5px] text-amber-300">
+                  尚未混音三轨母带（将回退 A1 人声）
+                </span>
+              )}
+              {overview.watermark_enforced ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-red-500/40 bg-red-500/15 px-2.5 py-0.5 text-[11.5px] font-medium text-red-300">
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  版权门禁拦停（{overview.blocked_license_count} 项未核验 · 仅允许带水印预览）
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-[11.5px] font-medium text-emerald-300">
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  版权核验通过 · 可直出无水印商用母版
+                </span>
+              )}
+            </div>
+            <h2 className="text-[17px] font-semibold tracking-tight text-[var(--text-primary)]">
+              商业动效包装模板 & RTX 4080 NVENC 三规格商用母版渲染
+            </h2>
+            <p className="text-[13px] text-[var(--text-secondary)]">
+              自动将 6 轨 Timeline IR（4K/定稿镜头 + 卖点悬浮卡 + 平台安全区字幕 + 品牌尾版 Packshot + -14 LUFS 三轨广播音频）一键渲染为 9:16 / 16:9 / 1:1 商用交付成片，每规格自动通过 FFprobe、0 黑帧与 ebur128 响度终检。
+            </p>
+          </div>
+
+          <button
+            type="button"
+            disabled={Boolean(renderJobId)}
+            onClick={() => void handleLaunchRender()}
+            className="btn-mercury inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-[13px] font-semibold disabled:opacity-45"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            {renderJobId
+              ? `4080 NVENC 渲染中 ${renderProgress}%`
+              : `一键渲染 ${selectedAspects.join(" / ")} 母版（¥0 云费）`}
+          </button>
+        </div>
+
+        {(renderJobId || renderStatus) && (
+          <div className="mt-4 rounded-xl border border-[var(--accent-border)] bg-[var(--accent-surface)] px-4 py-3">
+            <div className="flex items-center justify-between text-[12.5px]">
+              <span className="font-medium text-[var(--accent-bright)]">{renderStatus}</span>
+              <span className="tabular font-semibold text-[var(--text-primary)]">{renderProgress}%</span>
+            </div>
+            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-black/50">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#8b95a7] via-[#f2c94c] to-[#e5e9f0] transition-all duration-300"
+                style={{ width: `${Math.max(4, Math.min(100, renderProgress))}%` }}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 2. 包装模板选择 + 画幅规格勾选 + 参数配置 */}
+      <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
+        <div className="mb-3 flex items-center gap-2 text-[14px] font-semibold text-[var(--text-primary)]">
+          <Wand2 className="h-4 w-4 text-[var(--accent)]" />
+          选择商业动效包装模板（Remotion 兼容声明式规范）
+        </div>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+          {overview.templates.map((tpl) => {
+            const active = templateId === tpl.id;
+            return (
+              <button
+                key={tpl.id}
+                type="button"
+                onClick={() => setTemplateId(tpl.id)}
+                className={`rounded-xl border p-3.5 text-left transition-all ${
+                  active
+                    ? "border-[var(--accent-border)] bg-[var(--accent-surface)]"
+                    : "border-[var(--border-subtle)] bg-[#0c0d10] hover:border-[var(--border-strong)]"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13.5px] font-semibold text-[var(--text-primary)]">{tpl.label}</span>
+                  <span
+                    className="h-3 w-3 rounded-full border border-white/25"
+                    style={{ backgroundColor: tpl.accent_hex }}
+                  />
+                </div>
+                <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--text-secondary)]">{tpl.subtitle}</p>
+                <div className="mt-2 flex flex-wrap gap-1 text-[10.5px] text-[var(--text-muted)]">
+                  {tpl.show_callout_cards && <span className="rounded bg-white/5 px-1.5 py-0.5">卖点卡</span>}
+                  {tpl.show_subtitles && <span className="rounded bg-white/5 px-1.5 py-0.5">安全区字幕</span>}
+                  {tpl.show_packshot && <span className="rounded bg-white/5 px-1.5 py-0.5">品牌尾版</span>}
+                  {!tpl.show_subtitles && !tpl.show_packshot && (
+                    <span className="rounded bg-white/5 px-1.5 py-0.5">无字干净底版</span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 画幅多选 + 重构策略 + 品牌尾版标语 */}
+        <div className="mt-4 grid grid-cols-1 gap-4 border-t border-[var(--border-subtle)] pt-4 lg:grid-cols-12">
+          <div className="lg:col-span-5">
+            <div className="mb-2 text-[12px] text-[var(--text-muted)]">输出画幅规格（支持三规格一键全出）</div>
+            <div className="grid grid-cols-3 gap-2">
+              {ASPECT_CARDS.map((card) => {
+                const checked = selectedAspects.includes(card.id);
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    onClick={() => toggleAspect(card.id)}
+                    className={`rounded-xl border p-2.5 text-left transition-colors ${
+                      checked
+                        ? "border-[var(--accent-border)] bg-[var(--accent-surface)] text-[var(--accent-bright)]"
+                        : "border-[var(--border-subtle)] bg-[#0c0d10] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-[12.5px] font-semibold">
+                      {card.id === "9:16" ? (
+                        <Smartphone className="h-3.5 w-3.5" />
+                      ) : card.id === "16:9" ? (
+                        <Monitor className="h-3.5 w-3.5" />
+                      ) : (
+                        <Square className="h-3.5 w-3.5" />
+                      )}
+                      {card.id}
+                    </div>
+                    <div className="tabular mt-0.5 text-[11px] opacity-80">{card.dims}</div>
+                    <div className="mt-0.5 truncate text-[10.5px] opacity-65">{card.desc}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:col-span-7">
+            <div>
+              <label className="mb-1.5 block text-[12px] text-[var(--text-muted)]">跨比例画面重构</label>
+              <select
+                value={reframe}
+                onChange={(e) => setReframe(e.target.value as ReframeStrategy)}
+                className="w-full px-3 py-2 text-[12.5px]"
+              >
+                <option value="blur_pillarbox">电影暗色虚化衬底（保完整主体）</option>
+                <option value="smart_crop">智能满屏居中裁切</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-[12px] text-[var(--text-muted)]">NVENC 硬件编码</label>
+              <select
+                value={codec}
+                onChange={(e) => setCodec(e.target.value as "h264_nvenc" | "hevc_nvenc")}
+                className="w-full px-3 py-2 text-[12.5px]"
+              >
+                <option value="h264_nvenc">H.264 NVENC（全平台商发）</option>
+                <option value="hevc_nvenc">H.265 HEVC NVENC</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-[12px] text-[var(--text-muted)]">尾版品牌 Slogan / CTA</label>
+              <input
+                value={brandTagline}
+                onChange={(e) => setBrandTagline(e.target.value)}
+                className="w-full px-3 py-2 text-[12.5px]"
+                placeholder="输入品牌尾版口号..."
+              />
+            </div>
+
+            <div className="sm:col-span-3 flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[#0c0d10] px-3 py-2 text-[12px]">
+              <label className="flex cursor-pointer items-center gap-2 text-[var(--text-secondary)]">
+                <input
+                  type="checkbox"
+                  checked={requireClean}
+                  onChange={(e) => setRequireClean(e.target.checked)}
+                  className="h-4 w-4 accent-[#F2C94C]"
+                />
+                强制商发干净无水印母版（若存在未核验版权素材则直接 409 拦截；取消勾选则允许带「PREVIEW - UNLICENSED」水印出预览片）
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* 3. 三规格成品母版放映厅与广播三检实证 */}
+      {activeBatch && activeArtifact ? (
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[#0c0d10] p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[14.5px] font-semibold text-[var(--text-primary)]">
+                <Film className="mr-1.5 inline h-4 w-4 text-[var(--accent)]" />
+                成品母版放映厅 · {activeBatch.template_label}
+              </span>
+              <div className="inline-flex rounded-xl border border-[var(--border-strong)] bg-[#08090c] p-0.5">
+                {activeBatch.artifacts.map((art) => (
+                  <button
+                    key={art.aspect_ratio}
+                    type="button"
+                    onClick={() => setActiveAspect(art.aspect_ratio)}
+                    className={`rounded-lg px-3 py-1 text-[12px] font-semibold transition-colors ${
+                      activeArtifact.aspect_ratio === art.aspect_ratio
+                        ? "pill-mercury"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {art.aspect_ratio} ({art.width}×{art.height})
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleOpenLocalPlayer(activeArtifact.media_id)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[#121318] px-3 py-1.5 text-[12px] text-[var(--text-primary)] hover:border-[var(--accent-border)]"
+              >
+                <ExternalLink className="h-3.5 w-3.5 text-[var(--accent)]" />
+                本机有声播放器打开
+              </button>
+              <a
+                href={api.masterDownloadUrl(project.id, activeArtifact.media_id)}
+                download
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--accent-bright)]"
+              >
+                <Download className="h-3.5 w-3.5" />
+                下载 {activeArtifact.aspect_ratio} 商用 MP4
+              </a>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            {/* 视频播放窗 */}
+            <div className="overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-black lg:col-span-7">
+              <div className="flex h-[460px] w-full items-center justify-center bg-black">
+                <video
+                  key={activeArtifact.media_id}
+                  src={mediaAbsoluteUrl(activeArtifact.stream_url) || undefined}
+                  controls
+                  playsInline
+                  className="max-h-full max-w-full object-contain"
+                />
+              </div>
+            </div>
+
+            {/* 右侧广播三检（FFprobe + 0黑帧 + ebur128）实证卡 */}
+            <div className="flex flex-col justify-between space-y-3 lg:col-span-5">
+              <div
+                className={`rounded-xl border p-4 ${
+                  activeArtifact.qc_passed
+                    ? "border-emerald-500/35 bg-emerald-500/10"
+                    : "border-amber-500/35 bg-amber-500/10"
+                }`}
+              >
+                <div className="flex items-center justify-between text-[13.5px] font-semibold">
+                  <span className={activeArtifact.qc_passed ? "text-emerald-300" : "text-amber-300"}>
+                    <CheckCircle2 className="mr-1.5 inline h-4 w-4" />
+                    成片广播三检：{activeArtifact.qc_passed ? "100% 达标 PASS" : "待复核"}
+                  </span>
+                  <span className="tabular text-[12px] text-[var(--text-secondary)]">
+                    耗时 {(activeArtifact.elapsed_ms / 1000).toFixed(1)}s
+                  </span>
+                </div>
+
+                <div className="mt-3 grid grid-cols-2 gap-2.5 text-[12px]">
+                  <div className="rounded-lg bg-black/45 p-2.5">
+                    <div className="text-[11px] text-[var(--text-muted)]">FFprobe 分辨率 / 帧率</div>
+                    <div className="tabular mt-0.5 font-semibold text-[var(--text-primary)]">
+                      {activeArtifact.width}×{activeArtifact.height} · {activeArtifact.fps.toFixed(0)}fps
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-black/45 p-2.5">
+                    <div className="text-[11px] text-[var(--text-muted)]">黑帧检测 (blackdetect)</div>
+                    <div className="tabular mt-0.5 font-semibold text-emerald-300">
+                      {activeArtifact.black_frame_count} 帧（0 黑帧）
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-black/45 p-2.5">
+                    <div className="text-[11px] text-[var(--text-muted)]">成片集成响度 (ebur128)</div>
+                    <div className="tabular mt-0.5 font-semibold text-emerald-300">
+                      {activeArtifact.integrated_lufs !== null
+                        ? `${activeArtifact.integrated_lufs.toFixed(2)} LUFS`
+                        : "-"}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-black/45 p-2.5">
+                    <div className="text-[11px] text-[var(--text-muted)]">成片 True Peak 真峰值</div>
+                    <div className="tabular mt-0.5 font-semibold text-emerald-300">
+                      {activeArtifact.true_peak_dbtp !== null
+                        ? `${activeArtifact.true_peak_dbtp.toFixed(2)} dBTP`
+                        : "-"}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-black/45 p-2.5">
+                    <div className="text-[11px] text-[var(--text-muted)]">编码器 / 体积</div>
+                    <div className="tabular mt-0.5 font-medium text-[var(--text-primary)]">
+                      {activeArtifact.encoder} · {formatBytes(activeArtifact.size_bytes)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-black/45 p-2.5">
+                    <div className="text-[11px] text-[var(--text-muted)]">物理版权水印态</div>
+                    <div
+                      className={`mt-0.5 font-semibold ${
+                        activeArtifact.watermark_burned ? "text-red-300" : "text-emerald-300"
+                      }`}
+                    >
+                      {activeArtifact.watermark_burned ? "已烧录未授权水印" : "干净商用母版"}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[#121318] p-3.5 text-[12px] text-[var(--text-secondary)]">
+                <div className="font-semibold text-[var(--text-primary)]">本批次三规格成片矩阵</div>
+                <div className="mt-2 space-y-1.5">
+                  {activeBatch.artifacts.map((a) => (
+                    <div
+                      key={a.media_id}
+                      onClick={() => setActiveAspect(a.aspect_ratio)}
+                      className={`flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2 ${
+                        activeArtifact.media_id === a.media_id
+                          ? "border-[var(--accent-border)] bg-[var(--accent-surface)]"
+                          : "border-[var(--border-subtle)] bg-[#0b0c0f]"
+                      }`}
+                    >
+                      <span className="font-medium text-[var(--text-primary)]">
+                        {a.aspect_ratio} · {a.width}×{a.height}
+                      </span>
+                      <span className="tabular text-[11.5px] text-emerald-300">
+                        {a.integrated_lufs?.toFixed(1)} LUFS · {formatBytes(a.size_bytes)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-[#0c0d10] p-10 text-center">
+          <Film className="mx-auto h-8 w-8 text-[var(--accent)]" />
+          <div className="mt-2 text-[14.5px] font-semibold text-[var(--text-primary)]">
+            尚未渲染多比例商用母版
+          </div>
+          <p className="mt-1 text-[12.5px] text-[var(--text-muted)]">
+            选择上方商业包装模板与画幅规格，点击水银按钮即刻用本机 RTX 4080 NVENC 一键生成 9:16 / 16:9 / 1:1 商用母版！
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}

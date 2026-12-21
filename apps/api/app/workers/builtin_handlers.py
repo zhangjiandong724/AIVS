@@ -10,6 +10,7 @@ from app.core.animatic_renderer import run_animatic_render_pipeline
 from app.core.comfyui_workflows import run_comfyui_studio_render
 from app.core.compliance import _collect_project_media_ids, evaluate_compliance_gate
 from app.core.job_engine import JobContext, JobEngine
+from app.core.master_packager import run_master_packaging_render_pipeline
 from app.core.media_ingest import EXTENSION_TO_MIME, mount_local_file
 from app.core.reference_analyzer import run_reference_video_analysis
 from app.core.timeline_mixer import run_three_track_audio_mix_pipeline
@@ -438,6 +439,33 @@ def handle_timeline_audio_mix(payload: dict[str, Any], ctx: JobContext) -> dict[
     )
 
 
+def _make_master_package_render_handler(vram_arbiter: VRAMLeaseManager):
+    def handle_master_package_render(payload: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+        project_id = str(payload.get("project_id") or ctx.project_id or "").strip()
+        if not project_id:
+            raise ValueError("payload 缺少必填字段 project_id")
+        raw_aspects = payload.get("aspects")
+        aspects = [str(a) for a in raw_aspects] if isinstance(raw_aspects, list) and raw_aspects else ["9:16"]
+        return run_master_packaging_render_pipeline(
+            job_id=ctx.job_id,
+            project_id=project_id,
+            aspects=aspects,  # type: ignore[arg-type]
+            template_id=str(payload.get("template_id") or "obsidian_gold_luxury"),  # type: ignore[arg-type]
+            reframe_strategy=str(payload.get("reframe_strategy") or "blur_pillarbox"),  # type: ignore[arg-type]
+            codec=str(payload.get("codec") or "h264_nvenc"),  # type: ignore[arg-type]
+            brand_tagline=str(payload.get("brand_tagline") or "AIVS 2.0 商业影棚级出品"),
+            require_clean_master=bool(payload.get("require_clean_master", True)),
+            fps=int(payload.get("fps", 30)),
+            db_manager=ctx.db_manager,
+            settings=ctx.settings,
+            vram_arbiter=vram_arbiter,
+            report_progress=ctx.report_progress,
+            check_cancelled=ctx.check_cancelled,
+        )
+
+    return handle_master_package_render
+
+
 def register_builtin_handlers(
     engine: JobEngine,
     *,
@@ -473,4 +501,8 @@ def register_builtin_handlers(
         engine.register_handler(
             "upscale_4080_factory",
             _make_upscale_4080_factory_handler(vram_arbiter),
+        )
+        engine.register_handler(
+            "master_package_render",
+            _make_master_package_render_handler(vram_arbiter),
         )

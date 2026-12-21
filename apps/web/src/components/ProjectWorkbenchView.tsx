@@ -62,6 +62,7 @@ import { VideoFactoryPanel } from "./VideoFactoryPanel";
 import { BudgetBreakerPanel } from "./BudgetBreakerPanel";
 import { Upscale4080Panel } from "./Upscale4080Panel";
 import { TimelineMixerPanel } from "./TimelineMixerPanel";
+import { MasterPackagingPanel } from "./MasterPackagingPanel";
 
 interface ProjectWorkbenchViewProps {
   project: ProjectItem;
@@ -1339,14 +1340,23 @@ export function ProjectWorkbenchView({
                   />
                 )}
 
-                {/* Phase 4.2-5 标准化预留接口面板（质检 / 剪映 OTIO 导出 / 客户审片） */}
+                {/* STEP 06 商业动效包装与 RTX 4080 NVENC 多比例母版渲染（Phase 4 Step 4.2） */}
+                {activeStepId === "step6" && activeSubId === "masters" && (
+                  <MasterPackagingPanel
+                    project={project}
+                    onRefreshAll={onRefreshAll}
+                    onNotify={onNotify}
+                  />
+                )}
+
+                {/* Phase 4.3-5 标准化预留接口面板（剪映 OTIO 导出 / 双层质检 / 客户审片） */}
                 {!(
                   activeStepId === "step1" ||
                   activeStepId === "step2" ||
                   activeStepId === "step3" ||
                   activeStepId === "step4" ||
                   activeStepId === "step5" ||
-                  (activeStepId === "step6" && activeSubId === "timeline")
+                  (activeStepId === "step6" && (activeSubId === "timeline" || activeSubId === "masters"))
                 ) && (
                   <div className="max-w-3xl space-y-5">
                     <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">
