@@ -81,6 +81,7 @@ export const SIX_PIPELINE_STEPS: PipelineStepSpec[] = [
     apiSlot: "POST /api/v1/projects · POST /projects/{id}/reference-analysis",
     subItems: [
       { id: "setup", label: "起步与蓝图" },
+      { id: "blueprint_dag", label: "专用 DAG 引擎" },
       { id: "brief", label: "需求与规格" },
       { id: "budget", label: "报价与红线" },
       { id: "ref", label: "参考片拆解" },

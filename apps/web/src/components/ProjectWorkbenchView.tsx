@@ -65,6 +65,7 @@ import { TimelineMixerPanel } from "./TimelineMixerPanel";
 import { MasterPackagingPanel } from "./MasterPackagingPanel";
 import { DualExportPanel } from "./DualExportPanel";
 import { DualLayerQcPanel } from "./DualLayerQcPanel";
+import { BlueprintDagStudioPanel } from "./BlueprintDagStudioPanel";
 
 interface ProjectWorkbenchViewProps {
   project: ProjectItem;
@@ -1101,6 +1102,10 @@ export function ProjectWorkbenchView({
                       </button>
                     </div>
                   </form>
+                )}
+
+                {activeStepId === "step1" && activeSubId === "blueprint_dag" && (
+                  <BlueprintDagStudioPanel project={project} onNotify={onNotify} />
                 )}
 
                 {activeStepId === "step1" && activeSubId === "brief" && (

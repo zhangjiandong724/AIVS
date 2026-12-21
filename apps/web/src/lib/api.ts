@@ -10,6 +10,7 @@ import type {
   AudioAlignmentPayload,
   BibleAssetItem,
   BibleAssetType,
+  BlueprintCatalogItem,
   BlueprintType,
   BudgetCircuitBreakerReport,
   BudgetOverrideRecordItem,
@@ -26,6 +27,7 @@ import type {
   MediaKind,
   OrderStatus,
   PlanVersionItem,
+  ProjectBlueprintOverviewResponse,
   ProjectItem,
   ProjectStage,
   ProviderEstimateResponse,
@@ -63,7 +65,10 @@ import type {
   QCReworkTaskItem,
   ReframeStrategy,
   SfxPresetId,
+  ShortDramaEpisodeRunItem,
+  TalkingHeadRunItem,
   TimelineOverviewResponse,
+  ViralABMatrixRunItem,
 } from "./types";
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://127.0.0.1:8000";
@@ -881,5 +886,42 @@ export const api = {
     }>(`/api/v1/projects/${projectId}/qc/subtitle-position`, {
       method: "PATCH",
       body: JSON.stringify(body),
+    }),
+
+  // Phase 5 Step 5.1: Four Specialized DAG Blueprints (Talking Head / Short Drama / Viral A-B)
+  getBlueprintsCatalog: () =>
+    request<BlueprintCatalogItem[]>("/api/v1/blueprints/catalog"),
+  getProjectBlueprint: (projectId: string) =>
+    request<ProjectBlueprintOverviewResponse>(`/api/v1/projects/${projectId}/blueprint`),
+  runTalkingHeadDag: (
+    projectId: string,
+    body?: {
+      script_lines?: string[];
+      quote_cards?: string[];
+      source_audio_media_id?: string;
+      host_portrait_media_id?: string;
+      silence_db?: number;
+      min_silence_sec?: number;
+    }
+  ) =>
+    request<TalkingHeadRunItem>(`/api/v1/projects/${projectId}/blueprints/talking-head/run`, {
+      method: "POST",
+      body: JSON.stringify(body || {}),
+    }),
+  runShortDramaEpisodeDag: (
+    projectId: string,
+    body?: { auto_fix_axis?: boolean; reject_on_axis_violation?: boolean }
+  ) =>
+    request<ShortDramaEpisodeRunItem>(`/api/v1/projects/${projectId}/blueprints/short-drama/render-episode`, {
+      method: "POST",
+      body: JSON.stringify(body || { auto_fix_axis: false, reject_on_axis_violation: true }),
+    }),
+  runViralAbMatrixDag: (
+    projectId: string,
+    body?: { body_headline?: string; body_duration_ms?: number }
+  ) =>
+    request<ViralABMatrixRunItem>(`/api/v1/projects/${projectId}/blueprints/viral-ab/run`, {
+      method: "POST",
+      body: JSON.stringify(body || {}),
     }),
 };

@@ -1421,3 +1421,140 @@ export interface QCOverviewResponse {
   history: QCReportItem[];
   rework_tasks: QCReworkTaskItem[];
 }
+
+export interface RenderedBlueprintVideoItem {
+  variant_id: string;
+  title: string;
+  subtitle: string;
+  media_id: string;
+  sync_audio_media_id: string;
+  stream_url: string;
+  download_url: string;
+  width: number;
+  height: number;
+  fps: number;
+  duration_ms: number;
+  size_bytes: number;
+  encoder: string;
+  integrated_lufs: number | null;
+  true_peak_dbtp: number | null;
+  black_frame_count: number;
+  sync_verified: boolean;
+  av_sync_delta_ms: number;
+  has_b_frames: number;
+  pts_anomalies: number;
+  extra: Record<string, unknown>;
+}
+
+export interface TalkingHeadSegmentItem {
+  segment_index: number;
+  src_start_ms: number;
+  src_end_ms: number;
+  out_start_ms: number;
+  duration_ms: number;
+  text: string;
+  visual_mode: "a_roll_host" | "b_roll_semantic";
+  b_roll_media_id: string | null;
+  b_roll_name: string | null;
+  matched_keywords: string[];
+  match_score: number;
+  quote_card_text: string | null;
+}
+
+export interface TalkingHeadRunItem {
+  run_id: string;
+  project_id: string;
+  source_audio_media_id: string;
+  source_duration_ms: number;
+  output_duration_ms: number;
+  removed_silence_ms: number;
+  silence_segments_cut: number;
+  compression_ratio_pct: number;
+  b_roll_matched_count: number;
+  quote_cards_count: number;
+  segments: TalkingHeadSegmentItem[];
+  artifact: RenderedBlueprintVideoItem;
+  elapsed_ms: number;
+  created_at: string;
+}
+
+export interface AxisViolationItem {
+  scene_no: number;
+  from_shot_no: number;
+  to_shot_no: number;
+  code: "AXIS_180_VIOLATION" | "EYELINE_CONFLICT";
+  severity: "critical" | "warning";
+  detail: string;
+  suggestion: string;
+}
+
+export interface AxisValidationReportItem {
+  passed: boolean;
+  checked_transitions: number;
+  violation_count: number;
+  violations: AxisViolationItem[];
+  auto_fixed_count: number;
+}
+
+export interface ShortDramaEpisodeRunItem {
+  run_id: string;
+  series_id: string;
+  series_title: string;
+  project_id: string;
+  episode_no: number;
+  episode_title: string;
+  inherited_bible_count: number;
+  inherited_asset_names: string[];
+  cross_episode_style_score: number;
+  axis_report: AxisValidationReportItem;
+  lip_sync_frames_analyzed: number;
+  lip_sync_active_ratio_pct: number;
+  scenes_count: number;
+  shots_count: number;
+  artifact: RenderedBlueprintVideoItem;
+  elapsed_ms: number;
+  created_at: string;
+}
+
+export interface ViralABMatrixRunItem {
+  run_id: string;
+  project_id: string;
+  shared_body_duration_ms: number;
+  shared_body_reused: boolean;
+  compute_saved_pct: number;
+  variants_count: number;
+  all_sync_verified: boolean;
+  variants: RenderedBlueprintVideoItem[];
+  elapsed_ms: number;
+  created_at: string;
+}
+
+export interface BlueprintCatalogItem {
+  id: BlueprintType;
+  name: string;
+  tagline: string;
+  dag_nodes: string[];
+  project_count: number;
+  verified_runs_count: number;
+  latest_sample_project_id: string | null;
+  latest_sample_title: string | null;
+}
+
+export interface ProjectBlueprintOverviewResponse {
+  project_id: string;
+  project_title: string;
+  blueprint_type: BlueprintType;
+  series_id: string | null;
+  episode_no: number | null;
+  talking_head_runs: TalkingHeadRunItem[];
+  short_drama_runs: ShortDramaEpisodeRunItem[];
+  viral_ab_runs: ViralABMatrixRunItem[];
+  product_ad_master_count: number;
+  series_episodes: Array<{
+    project_id: string;
+    episode_no: number;
+    title: string;
+    rendered_count: number;
+    latest_run: ShortDramaEpisodeRunItem | null;
+  }>;
+}
