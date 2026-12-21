@@ -63,6 +63,7 @@ import { BudgetBreakerPanel } from "./BudgetBreakerPanel";
 import { Upscale4080Panel } from "./Upscale4080Panel";
 import { TimelineMixerPanel } from "./TimelineMixerPanel";
 import { MasterPackagingPanel } from "./MasterPackagingPanel";
+import { DualExportPanel } from "./DualExportPanel";
 
 interface ProjectWorkbenchViewProps {
   project: ProjectItem;
@@ -1349,14 +1350,20 @@ export function ProjectWorkbenchView({
                   />
                 )}
 
-                {/* Phase 4.3-5 标准化预留接口面板（剪映 OTIO 导出 / 双层质检 / 客户审片） */}
+                {/* STEP 06 剪映专业版草稿 & OTIO / FCPXML 双轨导出器（Phase 4 Step 4.3） */}
+                {activeStepId === "step6" && activeSubId === "export" && (
+                  <DualExportPanel project={project} onNotify={onNotify} />
+                )}
+
+                {/* Phase 4.4-5 标准化预留接口面板（双层自动质检 / 客户审片） */}
                 {!(
                   activeStepId === "step1" ||
                   activeStepId === "step2" ||
                   activeStepId === "step3" ||
                   activeStepId === "step4" ||
                   activeStepId === "step5" ||
-                  (activeStepId === "step6" && (activeSubId === "timeline" || activeSubId === "masters"))
+                  (activeStepId === "step6" &&
+                    (activeSubId === "timeline" || activeSubId === "masters" || activeSubId === "export"))
                 ) && (
                   <div className="max-w-3xl space-y-5">
                     <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">

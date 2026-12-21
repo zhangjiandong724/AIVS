@@ -52,6 +52,8 @@ import type {
   UpscaleFactoryOverviewResponse,
   UpscaleInterpMode,
   AudioMixConfigItem,
+  DualExportOverviewResponse,
+  DualExportRecordItem,
   MasterAspectRatio,
   MasterPackagingOverviewResponse,
   PackagingTemplateId,
@@ -800,6 +802,42 @@ export const api = {
   openMasterLocalPlayer: (projectId: string, mediaId: string) =>
     request<{ ok: boolean; media_id: string; message: string }>(
       `/api/v1/projects/${projectId}/masters/${mediaId}/open-local`,
+      { method: "POST" }
+    ),
+
+  // Phase 4 Step 4.3: Jianying Pro Draft & OpenTimelineIO (.otio) / FCPXML Dual Export
+  getDualExports: (projectId: string) =>
+    request<DualExportOverviewResponse>(`/api/v1/projects/${projectId}/exports`),
+  exportJianyingDraft: (
+    projectId: string,
+    body?: {
+      draft_name?: string;
+      copy_media_into_draft?: boolean;
+      install_to_local_jianying?: boolean;
+      require_clean_export?: boolean;
+    }
+  ) =>
+    request<DualExportRecordItem>(`/api/v1/projects/${projectId}/exports/jianying`, {
+      method: "POST",
+      body: JSON.stringify(body || {}),
+    }),
+  exportOtioBundle: (
+    projectId: string,
+    body?: {
+      bundle_name?: string;
+      copy_media_into_bundle?: boolean;
+      require_clean_export?: boolean;
+    }
+  ) =>
+    request<DualExportRecordItem>(`/api/v1/projects/${projectId}/exports/otio`, {
+      method: "POST",
+      body: JSON.stringify(body || {}),
+    }),
+  exportZipDownloadUrl: (projectId: string, exportId: string) =>
+    `${API_BASE}/api/v1/projects/${projectId}/exports/${exportId}/download`,
+  openExportFolder: (projectId: string, exportId: string) =>
+    request<{ ok: boolean; path: string; message: string }>(
+      `/api/v1/projects/${projectId}/exports/${exportId}/open-folder`,
       { method: "POST" }
     ),
 };

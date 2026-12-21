@@ -1233,3 +1233,55 @@ export interface MasterPackagingOverviewResponse {
   templates: PackagingTemplateItem[];
   batches: MasterRenderBatchItem[];
 }
+
+export interface ExportVerificationReportItem {
+  verified: boolean;
+  validator: string;
+  max_track_drift_ms: number;
+  frame_duration_ms: number;
+  within_one_frame: boolean;
+  video_clips_count: number;
+  audio_clips_count: number;
+  subtitle_clips_count: number;
+  dangling_material_refs: number;
+  missing_media_files: number;
+  watermark_track_injected: boolean;
+  compliance_tag: string;
+  cli_output_excerpt: string;
+}
+
+export interface DualExportRecordItem {
+  export_id: string;
+  project_id: string;
+  kind: "jianying" | "otio_fcpxml";
+  title: string;
+  output_dir: string;
+  zip_path: string;
+  zip_size_bytes: number;
+  download_url: string;
+  installed_jianying_dir: string | null;
+  files_generated: string[];
+  watermark_enforced: boolean;
+  verification: ExportVerificationReportItem;
+  created_at: string;
+}
+
+export interface DualExportEnvironmentItem {
+  jianying_draft_root: string | null;
+  jianying_detected: boolean;
+  otio_version: string;
+  otiotool_available: boolean;
+  otiotool_path: string | null;
+}
+
+export interface DualExportOverviewResponse {
+  project_id: string;
+  project_title: string;
+  has_timeline_ir: boolean;
+  timeline_duration_ms: number;
+  timeline_fps: number;
+  watermark_enforced: boolean;
+  blocked_license_count: number;
+  environment: DualExportEnvironmentItem;
+  exports: DualExportRecordItem[];
+}
