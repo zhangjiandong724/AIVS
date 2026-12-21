@@ -1040,3 +1040,116 @@ export interface UpscaleFactoryOverviewResponse {
   estimated_total_cloud_savings_cny: number;
   items: UpscaleTakeItem[];
 }
+
+export type SfxPresetId =
+  | "cinematic_whoosh"
+  | "metallic_light_blade"
+  | "espresso_steam_hiss"
+  | "camera_shutter_click"
+  | "sub_bass_impact";
+
+export interface SfxPresetItem {
+  id: SfxPresetId;
+  label: string;
+  duration_ms: number;
+  description: string;
+}
+
+export interface TimelineClipIRItem {
+  clip_id: string;
+  track_id: "V1" | "V2" | "V3" | "A1" | "A2" | "A3";
+  label: string;
+  timeline_start_ms: number;
+  duration_ms: number;
+  source_in_ms: number;
+  source_out_ms: number;
+  shot_id: string | null;
+  media_id: string | null;
+  media_path: string | null;
+  stream_url: string | null;
+  source_kind: string | null;
+  text: string | null;
+  style_preset: string | null;
+  safe_zone_y_norm: number | null;
+  safe_zone_verified: boolean | null;
+  sfx_preset: string | null;
+  gain_db: number;
+  transition_out: { type: string; duration_ms: number } | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface TimelineTrackIRItem {
+  id: "V1" | "V2" | "V3" | "A1" | "A2" | "A3";
+  name: string;
+  kind: string;
+  gain_db: number;
+  muted: boolean;
+  duck_under_track: string | null;
+  duck_target_db: number | null;
+  clips: TimelineClipIRItem[];
+}
+
+export interface AudioMixConfigItem {
+  a1_dialogue_gain_db: number;
+  a2_sfx_gain_db: number;
+  a3_bgm_gain_db: number;
+  sidechain_enabled: boolean;
+  duck_target_db: number;
+  sidechain_threshold: number;
+  sidechain_ratio: number;
+  sidechain_attack_ms: number;
+  sidechain_release_ms: number;
+  target_lufs: number;
+  target_true_peak_dbtp: number;
+  target_lra: number;
+}
+
+export interface AudioLoudnessQCReportItem {
+  mix_media_id: string;
+  mix_stream_url: string;
+  mix_download_url: string;
+  mix_wav_path: string;
+  duration_ms: number;
+  sample_rate: number;
+  channels: number;
+  size_bytes: number;
+  premix_integrated_lufs: number | null;
+  premix_true_peak_dbtp: number | null;
+  integrated_lufs: number;
+  true_peak_dbtp: number;
+  loudness_range_lu: number;
+  target_lufs: number;
+  lufs_error_db: number;
+  lufs_within_spec: boolean;
+  true_peak_within_spec: boolean;
+  clipping_detected: boolean;
+  sidechain_enabled: boolean;
+  bgm_ducking_depth_db: number;
+  bgm_speech_rms_db: number | null;
+  bgm_pause_rms_db: number | null;
+  sfx_clip_count: number;
+  has_bgm: boolean;
+  qc_passed: boolean;
+  mixed_at: string;
+}
+
+export interface AIVSTimelineIRItem {
+  schema_version: string;
+  project_id: string;
+  plan_version_id: string | null;
+  target_platform: string;
+  fps: number;
+  canvas: { width: number; height: number; aspect_ratio: string };
+  total_duration_ms: number;
+  watermark_enforced: boolean;
+  blocked_license_count: number;
+  mix_config: AudioMixConfigItem;
+  tracks: TimelineTrackIRItem[];
+  last_mix_report: AudioLoudnessQCReportItem | null;
+  compiled_at: string;
+}
+
+export interface TimelineOverviewResponse {
+  timeline: AIVSTimelineIRItem;
+  sfx_presets: SfxPresetItem[];
+}

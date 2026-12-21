@@ -61,6 +61,7 @@ import { VramComfyStudioPanel } from "./VramComfyStudioPanel";
 import { VideoFactoryPanel } from "./VideoFactoryPanel";
 import { BudgetBreakerPanel } from "./BudgetBreakerPanel";
 import { Upscale4080Panel } from "./Upscale4080Panel";
+import { TimelineMixerPanel } from "./TimelineMixerPanel";
 
 interface ProjectWorkbenchViewProps {
   project: ProjectItem;
@@ -1329,13 +1330,23 @@ export function ProjectWorkbenchView({
                   />
                 )}
 
-                {/* Phase 4-5 标准化预留接口面板（Step 06 剪辑与交付） */}
+                {/* STEP 06 6 轨声明式 Timeline IR 与三轨 -14 LUFS 母带混音器（Phase 4 Step 4.1） */}
+                {activeStepId === "step6" && activeSubId === "timeline" && (
+                  <TimelineMixerPanel
+                    project={project}
+                    onRefreshAll={onRefreshAll}
+                    onNotify={onNotify}
+                  />
+                )}
+
+                {/* Phase 4.2-5 标准化预留接口面板（质检 / 剪映 OTIO 导出 / 客户审片） */}
                 {!(
                   activeStepId === "step1" ||
                   activeStepId === "step2" ||
                   activeStepId === "step3" ||
                   activeStepId === "step4" ||
-                  activeStepId === "step5"
+                  activeStepId === "step5" ||
+                  (activeStepId === "step6" && activeSubId === "timeline")
                 ) && (
                   <div className="max-w-3xl space-y-5">
                     <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">

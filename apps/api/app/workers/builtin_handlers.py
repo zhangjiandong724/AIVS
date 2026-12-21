@@ -12,6 +12,7 @@ from app.core.compliance import _collect_project_media_ids, evaluate_compliance_
 from app.core.job_engine import JobContext, JobEngine
 from app.core.media_ingest import EXTENSION_TO_MIME, mount_local_file
 from app.core.reference_analyzer import run_reference_video_analysis
+from app.core.timeline_mixer import run_three_track_audio_mix_pipeline
 from app.core.upscale_4080 import run_upscale_4080_batch_pipeline
 from app.core.video_factory import run_multi_take_generation_pipeline
 from app.core.vram_arbiter import VRAMLeaseManager
@@ -423,6 +424,20 @@ def _make_upscale_4080_factory_handler(vram_arbiter: VRAMLeaseManager):
     return handle_upscale_4080_factory
 
 
+def handle_timeline_audio_mix(payload: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+    project_id = str(payload.get("project_id") or ctx.project_id or "").strip()
+    if not project_id:
+        raise ValueError("payload 缺少必填字段 project_id")
+    return run_three_track_audio_mix_pipeline(
+        job_id=ctx.job_id,
+        project_id=project_id,
+        db_manager=ctx.db_manager,
+        settings=ctx.settings,
+        report_progress=ctx.report_progress,
+        check_cancelled=ctx.check_cancelled,
+    )
+
+
 def register_builtin_handlers(
     engine: JobEngine,
     *,
@@ -432,6 +447,7 @@ def register_builtin_handlers(
     engine.register_handler("media_mount_directory", handle_media_mount_directory)
     engine.register_handler("project_compliance_audit", handle_project_compliance_audit)
     engine.register_handler("synthetic_workload", handle_synthetic_workload)
+    engine.register_handler("timeline_audio_mix", handle_timeline_audio_mix)
     if provider_gateway is not None:
         engine.register_handler(
             "reference_video_analyze",

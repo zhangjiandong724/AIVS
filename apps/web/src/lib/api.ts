@@ -51,6 +51,9 @@ import type {
   UpscaleCodec,
   UpscaleFactoryOverviewResponse,
   UpscaleInterpMode,
+  AudioMixConfigItem,
+  SfxPresetId,
+  TimelineOverviewResponse,
 } from "./types";
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://127.0.0.1:8000";
@@ -673,4 +676,44 @@ export const api = {
     }),
   upscaleDownloadUrl: (projectId: string, mediaId: string) =>
     `${API_BASE}/api/v1/projects/${projectId}/upscale-4080/${mediaId}/download`,
+
+  // Phase 4 Step 4.1: 6-Track Timeline IR & Three-Track Sidechain Loudness Mixer
+  getTimeline: (projectId: string) =>
+    request<TimelineOverviewResponse>(`/api/v1/projects/${projectId}/timeline`),
+  compileTimeline: (projectId: string, body?: { auto_populate_sfx?: boolean; fps?: number }) =>
+    request<TimelineOverviewResponse>(`/api/v1/projects/${projectId}/timeline/compile`, {
+      method: "POST",
+      body: JSON.stringify(body || { auto_populate_sfx: true, fps: 30 }),
+    }),
+  updateTimelineMixConfig: (projectId: string, body: AudioMixConfigItem) =>
+    request<TimelineOverviewResponse>(`/api/v1/projects/${projectId}/timeline/mix-config`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  addTimelineSfx: (
+    projectId: string,
+    body: { preset_id: SfxPresetId; timeline_start_ms: number; label?: string }
+  ) =>
+    request<TimelineOverviewResponse>(`/api/v1/projects/${projectId}/timeline/sfx`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  removeTimelineSfx: (projectId: string, clipId: string) =>
+    request<TimelineOverviewResponse>(`/api/v1/projects/${projectId}/timeline/sfx/${clipId}`, {
+      method: "DELETE",
+    }),
+  submitTimelineAudioMix: (projectId: string) =>
+    request<{
+      job_id: string;
+      status: string;
+      project_id: string;
+      target_lufs: number;
+      target_true_peak_dbtp: number;
+      sidechain_enabled: boolean;
+      sse_url: string;
+    }>(`/api/v1/projects/${projectId}/timeline/mix-master`, {
+      method: "POST",
+    }),
+  timelineMasterDownloadUrl: (projectId: string, mediaId: string) =>
+    `${API_BASE}/api/v1/projects/${projectId}/timeline/mix-master/${mediaId}/download`,
 };
