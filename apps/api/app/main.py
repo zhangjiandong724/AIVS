@@ -15,9 +15,10 @@ from app.core.database import DatabaseManager
 from app.core.errors import DomainError
 from app.core.job_engine import JobEngine
 from app.core.skills_store import SkillStore
+from app.core.vram_arbiter import VRAMLeaseManager
 from app.providers.billing import BillableProviderGateway
 from app.providers.registry import ProviderRegistry
-from app.routers import animatic, audio_shots, bible, health, jobs, media, orders, plans, projects, providers, reference_analysis, series, skills
+from app.routers import animatic, audio_shots, bible, gpu_studio, health, jobs, media, orders, plans, projects, providers, reference_analysis, series, skills
 from app.workers.builtin_handlers import register_builtin_handlers
 
 
@@ -28,7 +29,8 @@ def create_app(settings: Settings | None = None, *, auto_recover_jobs: bool = Tr
     reservation_registry = BudgetReservationRegistry()
     provider_registry = ProviderRegistry(cfg)
     provider_gateway = BillableProviderGateway(provider_registry, reservation_registry=reservation_registry)
-    register_builtin_handlers(job_engine, provider_gateway=provider_gateway)
+    vram_arbiter = VRAMLeaseManager(cfg)
+    register_builtin_handlers(job_engine, provider_gateway=provider_gateway, vram_arbiter=vram_arbiter)
     skill_store = SkillStore(cfg)
 
     @asynccontextmanager
@@ -53,6 +55,7 @@ def create_app(settings: Settings | None = None, *, auto_recover_jobs: bool = Tr
     app.state.provider_registry = provider_registry
     app.state.provider_gateway = provider_gateway
     app.state.skill_store = skill_store
+    app.state.vram_arbiter = vram_arbiter
 
     app.add_middleware(
         CORSMiddleware,
@@ -114,6 +117,7 @@ def create_app(settings: Settings | None = None, *, auto_recover_jobs: bool = Tr
     app.include_router(animatic.router)
     app.include_router(reference_analysis.router)
     app.include_router(skills.router)
+    app.include_router(gpu_studio.router)
 
     return app
 

@@ -9,6 +9,7 @@ from app.core.budget import BudgetReservationRegistry
 from app.core.database import DatabaseManager
 from app.core.job_engine import JobEngine
 from app.core.skills_store import SkillStore
+from app.core.vram_arbiter import VRAMLeaseManager
 from app.providers.billing import BillableProviderGateway
 from app.providers.registry import ProviderRegistry
 
@@ -35,6 +36,10 @@ def get_reservation_registry_dep(request: Request) -> BudgetReservationRegistry:
 
 def get_skill_store(request: Request) -> SkillStore:
     return request.app.state.skill_store
+
+
+def get_vram_arbiter(request: Request) -> VRAMLeaseManager:
+    return request.app.state.vram_arbiter
 
 
 def get_db(request: Request) -> Generator[Session, None, None]:

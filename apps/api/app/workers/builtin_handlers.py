@@ -7,11 +7,13 @@ from typing import Any
 from sqlalchemy import select
 
 from app.core.animatic_renderer import run_animatic_render_pipeline
+from app.core.comfyui_workflows import run_comfyui_studio_render
 from app.core.compliance import _collect_project_media_ids, evaluate_compliance_gate
 from app.core.job_engine import JobContext, JobEngine
 from app.core.media_ingest import EXTENSION_TO_MIME, mount_local_file
 from app.core.reference_analyzer import run_reference_video_analysis
-from app.models.domain import MediaFile, Project
+from app.core.vram_arbiter import VRAMLeaseManager
+from app.models.domain import MediaFile, Project, Shot, utc_now_iso
 from app.providers.billing import BillableProviderGateway
 
 
@@ -217,10 +219,143 @@ def _make_animatic_render_handler(provider_gateway: BillableProviderGateway):
     return handle_animatic_render
 
 
+def _make_comfyui_studio_render_handler(vram_arbiter: VRAMLeaseManager):
+    def handle_comfyui_studio_render(payload: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+        import json
+
+        template_id = str(payload.get("template_id") or "iclight_product_relight")
+        prompt = str(payload.get("prompt") or "商业影棚主图重打光")
+        lighting_preset = str(payload.get("lighting_preset") or "obsidian_gold")
+        width = int(payload.get("width", 720))
+        height = int(payload.get("height", 1280))
+        seed = int(payload.get("seed", 42026))
+        steps = payload.get("steps")
+        cfg = payload.get("cfg")
+        identity_weight = float(payload.get("identity_weight", 0.85))
+        strict_vram = bool(payload.get("strict_vram_check", False))
+        anchor_media_id = payload.get("anchor_media_id")
+        shot_id = payload.get("shot_id")
+
+        anchor_path: Path | None = None
+        if anchor_media_id:
+            with ctx.db_manager.session_factory() as db:
+                mf = db.get(MediaFile, str(anchor_media_id))
+                if mf and Path(mf.abs_path).is_file():
+                    anchor_path = Path(mf.abs_path)
+
+        ctx.report_progress(15, f"申请 RTX 4080 独占显存租约并编译 [{template_id}] 节点图...")
+        res = run_comfyui_studio_render(
+            settings=ctx.settings,
+            vram_arbiter=vram_arbiter,
+            template_id=template_id,  # type: ignore[arg-type]
+            prompt=prompt,
+            anchor_path=anchor_path,
+            width=width,
+            height=height,
+            lighting_preset=lighting_preset,  # type: ignore[arg-type]
+            seed=seed,
+            steps=steps,
+            cfg=cfg,
+            identity_weight=identity_weight,
+            job_id=ctx.job_id,
+            strict_vram_check=strict_vram,
+        )
+        ctx.report_progress(85, "推理完成并已释放显存租约，正在落盘登记媒体库...")
+
+        with ctx.db_manager.session_factory() as db:
+            new_mf = MediaFile(
+                sha256=res.sha256,
+                original_name=Path(res.output_path).name,
+                storage_mode="generated",
+                abs_path=res.output_path,
+                mime_type="image/png",
+                size_bytes=res.size_bytes,
+                width=res.width,
+                height=res.height,
+                license_status="owned",
+                license_holder="AIVS 2.0 本地 RTX 4080 ComfyUI 工坊",
+                metadata_json=json.dumps(
+                    {
+                        "visual_source": "studio_photography",
+                        "template_id": res.template_id,
+                        "execution_backend": res.execution_backend,
+                        "lighting_preset": res.lighting_preset,
+                        "anchor_media_id": anchor_media_id,
+                        "job_id": ctx.job_id,
+                    },
+                    ensure_ascii=False,
+                ),
+                created_at=utc_now_iso(),
+            )
+            db.add(new_mf)
+            db.flush()
+            if shot_id:
+                shot_row = db.get(Shot, str(shot_id))
+                if shot_row is not None:
+                    shot_row.keyframe_media_id = new_mf.id
+                    db.add(shot_row)
+            db.commit()
+            db.refresh(new_mf)
+            media_id = new_mf.id
+
+        ctx.report_progress(99, f"已完成本地 4080 重打光出图（¥0.00 云费 · 耗时 {res.elapsed_ms}ms）")
+        return {
+            **res.to_dict(),
+            "media_id": media_id,
+            "stream_url": f"/api/v1/media/{media_id}/stream",
+            "anchor_media_id": anchor_media_id,
+            "anchor_stream_url": f"/api/v1/media/{anchor_media_id}/stream" if anchor_media_id else None,
+            "bound_shot_id": shot_id,
+        }
+
+    return handle_comfyui_studio_render
+
+
+def _make_vram_stress_workload_handler(vram_arbiter: VRAMLeaseManager):
+    def handle_vram_stress_workload(payload: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+        model_family = str(payload.get("model_family") or "comfyui_flux_fp8")
+        label = str(payload.get("label") or model_family)
+        seq_idx = int(payload.get("sequence_index", 1))
+        total = int(payload.get("total_in_batch", 10))
+        hold_ms = max(20, min(1000, int(payload.get("hold_ms", 80))))
+
+        ctx.report_progress(10, f"[{seq_idx}/{total}] 等待 RTX 4080 独占租约：{label}")
+        lease = vram_arbiter.acquire_sync(model_family=model_family, job_id=ctx.job_id)
+        try:
+            ctx.report_progress(
+                50,
+                f"[{seq_idx}/{total}] 已持有 4080 独占租约执行 {label}（切换清理={lease.teardown_executed}）",
+            )
+            time.sleep(hold_ms / 1000.0)
+            ctx.check_cancelled()
+            snap_after = vram_arbiter.release_sync(lease, post_cleanup=True)
+        except Exception:
+            vram_arbiter.release_sync(lease, post_cleanup=True)
+            raise
+
+        ctx.report_progress(99, f"[{seq_idx}/{total}] 完成并释放 4080 显存（空闲 {snap_after.free_gb:.2f}GB）")
+        return {
+            "sequence_index": seq_idx,
+            "total_in_batch": total,
+            "model_family": model_family,
+            "label": label,
+            "lease_id": lease.lease_id,
+            "teardown_executed": lease.teardown_executed,
+            "switched_from_family": lease.switched_from_family,
+            "vram_free_before_mib": lease.vram_free_before_mib,
+            "vram_free_after_mib": snap_after.vram_free_mib,
+            "peak_concurrency_observed": vram_arbiter.get_status()["peak_concurrency_observed"],
+            "oom_occurred": False,
+        }
+
+    return handle_vram_stress_workload
+
+
 def register_builtin_handlers(
     engine: JobEngine,
     *,
     provider_gateway: BillableProviderGateway | None = None,
+    vram_arbiter: VRAMLeaseManager | None = None,
 ) -> None:
     engine.register_handler("media_mount_directory", handle_media_mount_directory)
     engine.register_handler("project_compliance_audit", handle_project_compliance_audit)
@@ -233,4 +368,13 @@ def register_builtin_handlers(
         engine.register_handler(
             "animatic_render",
             _make_animatic_render_handler(provider_gateway),
+        )
+    if vram_arbiter is not None:
+        engine.register_handler(
+            "comfyui_studio_render",
+            _make_comfyui_studio_render_handler(vram_arbiter),
+        )
+        engine.register_handler(
+            "vram_stress_workload",
+            _make_vram_stress_workload_handler(vram_arbiter),
         )

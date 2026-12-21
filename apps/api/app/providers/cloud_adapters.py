@@ -641,12 +641,63 @@ class ComfyUILocalImageAdapter(ImageAdapter):
         height: int = 720,
         output_dir: Path | None = None,
     ) -> tuple[GeneratedMediaArtifact, UsageCost]:
-        raise ProviderInvocationError(
-            "image",
-            self.provider_name,
-            self.model_name,
-            "本地 ComfyUI 工作流模板封装将在 Phase 2 Step 2.5 / Phase 3 Step 3.1 接通，请先使用云端生图或离线确定性模式。",
+        from app.core.comfyui_workflows import run_comfyui_studio_render
+        from app.core.vram_arbiter import VRAMLeaseManager
+
+        opts = control_opts or {}
+        anchor = next((p for p in (anchor_images or []) if p and p.is_file()), None)
+        raw_tpl = str(opts.get("template_id") or "").strip()
+        if raw_tpl in ("flux_keyframe", "pulid_face_lock", "iclight_product_relight"):
+            template_id = raw_tpl
+        elif anchor is not None:
+            template_id = "iclight_product_relight"
+        else:
+            template_id = "flux_keyframe"
+
+        lighting = str(opts.get("lighting_preset") or "obsidian_gold")
+        if lighting not in ("obsidian_gold", "left_rim", "right_amber", "top_aurora"):
+            lighting = "obsidian_gold"
+
+        cfg = get_settings()
+        arbiter = VRAMLeaseManager(cfg)
+        res = await asyncio.to_thread(
+            run_comfyui_studio_render,
+            settings=cfg,
+            vram_arbiter=arbiter,
+            template_id=template_id,  # type: ignore[arg-type]
+            prompt=prompt,
+            anchor_path=anchor,
+            width=width,
+            height=height,
+            lighting_preset=lighting,  # type: ignore[arg-type]
+            output_dir=output_dir,
         )
+        artifact = GeneratedMediaArtifact(
+            local_path=Path(res.output_path),
+            mime_type="image/png",
+            sha256=res.sha256,
+            size_bytes=res.size_bytes,
+            width=res.width,
+            height=res.height,
+            provider_meta={
+                "visual_source": "comfyui_local" if res.execution_backend == "comfyui_live" else "studio_photography",
+                "template_id": res.template_id,
+                "execution_backend": res.execution_backend,
+                "lighting_preset": res.lighting_preset,
+                "vram_free_after_mib": res.vram_free_after_mib,
+            },
+        )
+        usage = UsageCost(
+            adapter_type="image",
+            provider=self.provider_name,
+            model_name=self.model_name,
+            usage_units=1.0,
+            unit_name="images",
+            amount_cny=0.0,
+            latency_ms=res.elapsed_ms,
+            raw_meta={"template_id": res.template_id, "backend": res.execution_backend},
+        )
+        return artifact, usage
 
 
 def _normalize_image_bytes(img_bytes: bytes, width: int, height: int) -> bytes:

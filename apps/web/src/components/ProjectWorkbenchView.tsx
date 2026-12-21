@@ -57,6 +57,7 @@ import { ShootabilityLinterPanel } from "./ShootabilityLinterPanel";
 import { AudioLockPanel } from "./AudioLockPanel";
 import { AtomicShotEditorPanel } from "./AtomicShotEditorPanel";
 import { AnimaticStudioPanel } from "./AnimaticStudioPanel";
+import { VramComfyStudioPanel } from "./VramComfyStudioPanel";
 
 interface ProjectWorkbenchViewProps {
   project: ProjectItem;
@@ -1302,12 +1303,23 @@ export function ProjectWorkbenchView({
                   />
                 )}
 
-                {/* Phase 3-5 标准化预留接口面板（Step 05 / Step 06） */}
+                {/* STEP 05 RTX 4080 显存仲裁器与 ComfyUI 无头棚拍重打光（Phase 3 Step 3.1） */}
+                {activeStepId === "step5" && activeSubId === "vram_comfy" && (
+                  <VramComfyStudioPanel
+                    project={project}
+                    media={media}
+                    onRefreshAll={onRefreshAll}
+                    onNotify={onNotify}
+                  />
+                )}
+
+                {/* Phase 3.2-5 标准化预留接口面板（Step 05 后续子目 / Step 06） */}
                 {!(
                   activeStepId === "step1" ||
                   activeStepId === "step2" ||
                   activeStepId === "step3" ||
-                  activeStepId === "step4"
+                  activeStepId === "step4" ||
+                  (activeStepId === "step5" && activeSubId === "vram_comfy")
                 ) && (
                   <div className="max-w-3xl space-y-5">
                     <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">

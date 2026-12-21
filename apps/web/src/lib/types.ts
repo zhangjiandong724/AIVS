@@ -727,3 +727,119 @@ export interface AnimaticOverviewResponse {
   safe_zones: Record<string, PlatformSafeZoneSpec>;
   records: AnimaticRenderRecord[];
 }
+
+export interface GPUHardwareSnapshot {
+  available: boolean;
+  name: string;
+  vram_total_mib: number;
+  vram_used_mib: number;
+  vram_free_mib: number;
+  safe_usable_mib: number;
+  free_gb: number;
+  total_gb: number;
+  used_gb: number;
+  safe_usable_gb: number;
+  utilization_gpu_pct: number | null;
+  temperature_c: number | null;
+  driver_version: string | null;
+  source: string;
+  probed_at: string;
+}
+
+export interface LocalModelVRAMBudgetItem {
+  family: string;
+  label: string;
+  typical_pipeline: string;
+  required_vram_gb: number;
+  peak_vram_gb: number;
+  exclusive: boolean;
+  uses_comfyui: boolean;
+}
+
+export interface VRAMLeaseAuditEventItem {
+  event_id: string;
+  event_type: string;
+  model_family: string;
+  job_id: string | null;
+  required_vram_gb: number;
+  vram_free_before_mib: number;
+  vram_free_after_mib: number;
+  wait_ms: number;
+  hold_ms: number;
+  detail: string;
+  timestamp: string;
+}
+
+export interface GPUStudioStatusResponse {
+  hardware: GPUHardwareSnapshot;
+  dwm_reserve_gb: number;
+  gpu_concurrency_limit: number;
+  current_concurrency: number;
+  peak_concurrency_observed: number;
+  active_lease: {
+    lease_id: string;
+    job_id: string | null;
+    model_family: string;
+    required_vram_gb: number;
+    elapsed_ms: number;
+  } | null;
+  last_model_family: string | null;
+  total_leases_granted: number;
+  total_teardowns: number;
+  total_oom_guard_blocks: number;
+  idle_unload_sec: number;
+  model_budgets: LocalModelVRAMBudgetItem[];
+  recent_events: VRAMLeaseAuditEventItem[];
+  comfyui: {
+    online: boolean;
+    base_url: string;
+    latency_ms: number;
+    message: string;
+  };
+  job_queue: {
+    gpu_concurrency_limit: number;
+    active_gpu_job_id: string | null;
+    queued_gpu: number;
+    gpu_peak_concurrency_observed: number;
+  };
+}
+
+export interface ComfyWorkflowTemplateItem {
+  template_id: "flux_keyframe" | "pulid_face_lock" | "iclight_product_relight";
+  title: string;
+  model_family: string;
+  required_vram_gb: number;
+  requires_anchor_image: boolean;
+  summary: string;
+  key_nodes: string[];
+  default_steps: number;
+  default_cfg: number;
+}
+
+export interface ComfyTemplatesResponse {
+  templates: ComfyWorkflowTemplateItem[];
+  lighting_presets: Array<{ id: string; label: string; prompt_suffix: string }>;
+  preview_template_id: string;
+  preview_workflow_graph: Record<string, unknown>;
+}
+
+export interface ComfyRenderJobResult {
+  template_id: string;
+  model_family: string;
+  execution_backend: "comfyui_live" | "local_photometric_studio";
+  output_path: string;
+  media_id: string;
+  stream_url: string;
+  anchor_media_id?: string | null;
+  anchor_stream_url?: string | null;
+  width: number;
+  height: number;
+  elapsed_ms: number;
+  marginal_cost_cny: number;
+  vram_free_before_mib: number;
+  vram_free_after_mib: number;
+  teardown_executed: boolean;
+  lighting_preset: string;
+  workflow_node_count: number;
+  workflow_graph: Record<string, unknown>;
+}

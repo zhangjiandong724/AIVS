@@ -2,6 +2,8 @@ import type {
   AdapterType,
   AnimaticOverviewResponse,
   AnimaticRenderRecord,
+  ComfyTemplatesResponse,
+  GPUStudioStatusResponse,
   AspectRatio,
   AudioAlignmentPayload,
   BibleAssetItem,
@@ -524,4 +526,50 @@ export const api = {
       `/api/v1/projects/${projectId}/animatic/video-gate-probe`,
       { method: "POST" }
     ),
+
+  // Phase 3 Step 3.1: RTX 4080 VRAM Arbiter & ComfyUI Headless Worker
+  getJob: (jobId: string) => request<JobItem>(`/api/v1/jobs/${jobId}`),
+  getGpuStudioStatus: () => request<GPUStudioStatusResponse>("/api/v1/gpu/status"),
+  freeGpuVram: () =>
+    request<{
+      ok: boolean;
+      comfyui_unloaded: boolean;
+      comfyui_message: string;
+      reclaimed_mib: number;
+      vram_free_after_mib: number;
+    }>("/api/v1/gpu/vram/free", { method: "POST" }),
+  probeVramOomGuard: (body: { model_family: string; required_vram_gb: number; strict_vram_check?: boolean }) =>
+    request<{ allowed: boolean; lease_id: string }>("/api/v1/gpu/vram/guard-probe", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  listComfyTemplates: (previewTemplate?: string, lightingPreset?: string) => {
+    const q = new URLSearchParams();
+    if (previewTemplate) q.set("preview_template", previewTemplate);
+    if (lightingPreset) q.set("lighting_preset", lightingPreset);
+    const qs = q.toString();
+    return request<ComfyTemplatesResponse>(`/api/v1/gpu/comfyui/templates${qs ? `?${qs}` : ""}`);
+  },
+  submitComfyRender: (body: {
+    project_id?: string;
+    template_id: "flux_keyframe" | "pulid_face_lock" | "iclight_product_relight";
+    prompt: string;
+    anchor_media_id?: string | null;
+    lighting_preset?: string;
+    width?: number;
+    height?: number;
+  }) =>
+    request<{ job_id: string; status: string; marginal_cost_cny: number; sse_url: string }>(
+      "/api/v1/gpu/comfyui/render",
+      { method: "POST", body: JSON.stringify(body) }
+    ),
+  submitGpuStressTest: (body?: { project_id?: string; task_count?: number; hold_ms_per_task?: number }) =>
+    request<{
+      submitted_count: number;
+      gpu_concurrency_limit: number;
+      jobs: Array<{ job_id: string; sequence_index: number; model_family: string; label: string; required_vram_gb: number }>;
+    }>("/api/v1/gpu/stress-test", {
+      method: "POST",
+      body: JSON.stringify(body || { task_count: 10, hold_ms_per_task: 60 }),
+    }),
 };
