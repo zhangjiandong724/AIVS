@@ -206,7 +206,17 @@ def test_phase4_step42_multiaspect_packaging_and_copyright_watermark_gate(client
             probe = probe_media_file(Path(mf.abs_path), "video", test_settings)
             assert probe.width == ew and probe.height == eh
 
-    # 验证下载与 open-local dry_run 接口
+    # 验证下载、open-local 与 sync_audio_media_id 声画同步伴音播控接口
+    ov_r = client.get(f"/api/v1/projects/{pid}/masters")
+    assert ov_r.status_code == 200
+    sync_aid = ov_r.json().get("sync_audio_media_id")
+    assert sync_aid is not None
+    sync_play = client.post(
+        f"/api/v1/projects/{pid}/timeline/audio/deck",
+        json={"action": "play", "media_id": sync_aid, "position_ms": 1500, "dry_run": True},
+    )
+    assert sync_play.status_code == 200 and sync_play.json()["state"] == "playing"
+
     first_mid = batch["artifacts"][0]["media_id"]
     dl = client.get(f"/api/v1/projects/{pid}/masters/{first_mid}/download")
     assert dl.status_code == 200 and dl.headers["content-type"].startswith("video/mp4")

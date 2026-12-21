@@ -79,9 +79,27 @@ export function MasterPackagingPanel({
   const rafRef = useRef<number | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
+  const [localSpeakerSync, setLocalSpeakerSync] = useState(true);
   const [playbackRate, setPlaybackRate] = useState<number>(1.0);
   const [currentSec, setCurrentSec] = useState<number>(0);
   const [durationSec, setDurationSec] = useState<number>(0);
+  const syncAudioIdRef = useRef<string | null>(null);
+  syncAudioIdRef.current = overview?.sync_audio_media_id || null;
+  const localSpeakerSyncRef = useRef(localSpeakerSync);
+  localSpeakerSyncRef.current = localSpeakerSync;
+  const isMutedRef = useRef(isMuted);
+  isMutedRef.current = isMuted;
+
+  const stopSyncedAudio = useCallback(() => {
+    void api.controlLocalAudioDeck(project.id, { action: "stop" }).catch(() => undefined);
+  }, [project.id]);
+
+  // 组件卸载或切换项目时自动停播本机声卡，绝不残留尾音
+  useEffect(() => {
+    return () => {
+      void api.controlLocalAudioDeck(project.id, { action: "stop" }).catch(() => undefined);
+    };
+  }, [project.id]);
 
   const formatVideoTime = (sec: number): string => {
     const safe = Number.isFinite(sec) && sec > 0 ? sec : 0;
@@ -107,27 +125,56 @@ export function MasterPackagingPanel({
     };
   }, []);
 
+  const syncDeckPlayAt = useCallback(
+    (posSec: number) => {
+      const aid = syncAudioIdRef.current;
+      if (!localSpeakerSyncRef.current || isMutedRef.current || !aid) return;
+      void api
+        .controlLocalAudioDeck(project.id, {
+          action: "play",
+          media_id: aid,
+          position_ms: Math.max(0, Math.round(posSec * 1000)),
+        })
+        .catch(() => undefined);
+    },
+    [project.id]
+  );
+
+  const syncDeckPause = useCallback(() => {
+    if (!localSpeakerSyncRef.current) return;
+    void api.controlLocalAudioDeck(project.id, { action: "pause" }).catch(() => undefined);
+  }, [project.id]);
+
   const handleTogglePlay = () => {
     const v = videoRef.current;
     if (!v) return;
     if (v.paused || v.ended) {
+      const startSec = v.ended ? 0 : v.currentTime || 0;
       if (v.ended) v.currentTime = 0;
+      if (localSpeakerSyncRef.current) {
+        v.playbackRate = 1.0;
+        setPlaybackRate(1.0);
+      }
       v.play().catch(() => {});
+      syncDeckPlayAt(startSec);
     } else {
       v.pause();
+      syncDeckPause();
     }
   };
 
   const handleResetVideo = () => {
     const v = videoRef.current;
-    if (!v) return;
-    v.pause();
-    v.currentTime = 0;
+    if (v) {
+      v.pause();
+      v.currentTime = 0;
+    }
     setCurrentSec(0);
     setIsPlaying(false);
+    stopSyncedAudio();
   };
 
-  const seekToRatio = (clientX: number) => {
+  const seekToRatio = (clientX: number, commitDeck = false) => {
     const bar = trackBarRef.current;
     const v = videoRef.current;
     if (!bar || !v) return;
@@ -139,9 +186,56 @@ export function MasterPackagingPanel({
     isSeekingRef.current = true;
     setCurrentSec(target);
     v.currentTime = target;
+    if (commitDeck && localSpeakerSyncRef.current && syncAudioIdRef.current) {
+      const playingNow = !v.paused && !v.ended && !isMutedRef.current;
+      void api
+        .controlLocalAudioDeck(project.id, {
+          action: "seek",
+          media_id: syncAudioIdRef.current,
+          position_ms: Math.max(0, Math.round(target * 1000)),
+          auto_play: playingNow,
+        })
+        .catch(() => undefined);
+    }
+  };
+
+  const handleToggleMute = () => {
+    const nextMuted = !isMuted;
+    setIsMuted(nextMuted);
+    isMutedRef.current = nextMuted;
+    if (localSpeakerSyncRef.current) {
+      if (nextMuted) {
+        syncDeckPause();
+      } else if (videoRef.current && !videoRef.current.paused && !videoRef.current.ended) {
+        syncDeckPlayAt(videoRef.current.currentTime || 0);
+      }
+    }
+  };
+
+  const handleToggleSpeakerSync = () => {
+    const next = !localSpeakerSync;
+    setLocalSpeakerSync(next);
+    localSpeakerSyncRef.current = next;
+    if (!next) {
+      stopSyncedAudio();
+      onNotify("已切换为浏览器原生音频输出（外部 Chrome/Edge 可用）", "info");
+    } else {
+      if (videoRef.current) {
+        videoRef.current.playbackRate = 1.0;
+        setPlaybackRate(1.0);
+        if (!videoRef.current.paused && !videoRef.current.ended && !isMutedRef.current) {
+          syncDeckPlayAt(videoRef.current.currentTime || 0);
+        }
+      }
+      onNotify("已开启本机物理声卡声画毫秒同步（穿透 IDE 预览窗静音沙箱）", "ok");
+    }
   };
 
   const handleCycleRate = () => {
+    if (localSpeakerSync) {
+      onNotify("本机声卡声画同步模式下锁定 1.0x 原速，确保音画零漂移", "info");
+      return;
+    }
     const next = playbackRate === 1.0 ? 0.5 : playbackRate === 0.5 ? 1.5 : 1.0;
     setPlaybackRate(next);
     if (videoRef.current) {
@@ -516,7 +610,12 @@ export function MasterPackagingPanel({
                   <button
                     key={art.aspect_ratio}
                     type="button"
-                    onClick={() => setActiveAspect(art.aspect_ratio)}
+                    onClick={() => {
+                      stopSyncedAudio();
+                      setIsPlaying(false);
+                      setCurrentSec(0);
+                      setActiveAspect(art.aspect_ratio);
+                    }}
                     className={`rounded-lg px-3 py-1 text-[12px] font-semibold transition-colors ${
                       activeArtifact.aspect_ratio === art.aspect_ratio
                         ? "pill-mercury"
@@ -562,10 +661,10 @@ export function MasterPackagingPanel({
                   src={mediaAbsoluteUrl(activeArtifact.stream_url) || undefined}
                   preload="auto"
                   playsInline
-                  muted={isMuted}
+                  muted={isMuted || localSpeakerSync}
                   onLoadedMetadata={(e) => {
                     const v = e.currentTarget;
-                    v.playbackRate = playbackRate;
+                    v.playbackRate = localSpeakerSync ? 1.0 : playbackRate;
                     setDurationSec(
                       Number.isFinite(v.duration) && v.duration > 0
                         ? v.duration
@@ -578,6 +677,7 @@ export function MasterPackagingPanel({
                   onPause={() => setIsPlaying(false)}
                   onEnded={() => {
                     setIsPlaying(false);
+                    stopSyncedAudio();
                     if (videoRef.current && Number.isFinite(videoRef.current.duration)) {
                       setCurrentSec(videoRef.current.duration);
                     }
@@ -603,11 +703,16 @@ export function MasterPackagingPanel({
                 <div
                   ref={trackBarRef}
                   onMouseDown={(e) => {
-                    seekToRatio(e.clientX);
-                    const onMove = (ev: MouseEvent) => seekToRatio(ev.clientX);
+                    seekToRatio(e.clientX, false);
+                    let lastX = e.clientX;
+                    const onMove = (ev: MouseEvent) => {
+                      lastX = ev.clientX;
+                      seekToRatio(ev.clientX, false);
+                    };
                     const onUp = () => {
                       window.removeEventListener("mousemove", onMove);
                       window.removeEventListener("mouseup", onUp);
+                      seekToRatio(lastX, true);
                       window.setTimeout(() => {
                         isSeekingRef.current = false;
                       }, 80);
@@ -687,6 +792,19 @@ export function MasterPackagingPanel({
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
+                      onClick={handleToggleSpeakerSync}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                        localSpeakerSync
+                          ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-300"
+                          : "border-[var(--border-strong)] bg-[#13151c] text-[var(--text-secondary)]"
+                      }`}
+                      title="开启后由本机物理声卡与视频画面毫秒级同步发声，穿透 IDE 静音沙箱"
+                    >
+                      <Volume2 className="h-3 w-3" />
+                      {localSpeakerSync ? "本机声卡同步: 开" : "浏览器音频"}
+                    </button>
+                    <button
+                      type="button"
                       onClick={handleCycleRate}
                       className="tabular rounded-md border border-[var(--border-strong)] bg-[#13151c] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       title="切换播放倍速"
@@ -695,11 +813,11 @@ export function MasterPackagingPanel({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setIsMuted((m) => !m)}
+                      onClick={handleToggleMute}
                       className="rounded-md border border-[var(--border-strong)] bg-[#13151c] p-1.5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       title={isMuted ? "取消静音" : "静音"}
                     >
-                      {isMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                      {isMuted ? <VolumeX className="h-3.5 w-3.5 text-red-300" /> : <Volume2 className="h-3.5 w-3.5 text-emerald-300" />}
                     </button>
                     <button
                       type="button"

@@ -187,6 +187,7 @@ class MasterPackagingOverviewResponse(BaseModel):
     has_timeline_ir: bool
     has_three_track_master_audio: bool
     audio_master_lufs: float | None = None
+    sync_audio_media_id: str | None = None
     watermark_enforced: bool
     blocked_license_count: int
     h264_nvenc_available: bool
@@ -853,6 +854,14 @@ def build_master_packaging_overview(
     has_three_track = bool(
         ir and ir.last_mix_report and Path(ir.last_mix_report.mix_wav_path).is_file()
     )
+    sync_audio_media_id: str | None = None
+    if has_three_track and ir and ir.last_mix_report:
+        sync_audio_media_id = ir.last_mix_report.mix_media_id
+    elif ir:
+        a1 = next((t for t in ir.tracks if t.id == "A1"), None)
+        if a1 and a1.clips and a1.clips[0].media_id:
+            sync_audio_media_id = a1.clips[0].media_id
+
     return MasterPackagingOverviewResponse(
         project_id=project.id,
         project_title=project.title,
@@ -860,6 +869,7 @@ def build_master_packaging_overview(
         has_timeline_ir=ir is not None,
         has_three_track_master_audio=has_three_track,
         audio_master_lufs=ir.last_mix_report.integrated_lufs if (ir and ir.last_mix_report) else None,
+        sync_audio_media_id=sync_audio_media_id,
         watermark_enforced=gate.watermark_enforced,
         blocked_license_count=len(gate.blocked_items),
         h264_nvenc_available=caps.h264_nvenc_available,

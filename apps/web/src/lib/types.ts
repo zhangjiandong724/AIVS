@@ -1224,6 +1224,7 @@ export interface MasterPackagingOverviewResponse {
   has_timeline_ir: boolean;
   has_three_track_master_audio: boolean;
   audio_master_lufs: number | null;
+  sync_audio_media_id?: string | null;
   watermark_enforced: boolean;
   blocked_license_count: number;
   h264_nvenc_available: boolean;
