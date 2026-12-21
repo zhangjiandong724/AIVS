@@ -14,6 +14,11 @@ from sqlalchemy.orm import Session
 from app.core.compliance import evaluate_compliance_gate
 from app.core.errors import ConflictError, NotFoundError
 from app.core.job_engine import JobEngine
+from app.core.local_audio_deck import (
+    DeckAction,
+    compute_wav_waveform_peaks,
+    get_local_audio_deck,
+)
 from app.core.timeline_mixer import (
     AIVSTimelineIR,
     AudioMixConfig,
@@ -52,6 +57,14 @@ class AddSfxClipRequest(BaseModel):
 
 class LocalAudioPlayRequest(BaseModel):
     mode: Literal["speaker", "system_app"] = "speaker"
+    dry_run: bool = False
+
+
+class LocalAudioDeckControlRequest(BaseModel):
+    action: DeckAction
+    media_id: str | None = None
+    position_ms: int | None = Field(default=None, ge=0)
+    auto_play: bool | None = None
     dry_run: bool = False
 
 
@@ -322,17 +335,15 @@ def play_audio_on_local_speaker(
                 "mode": "system_app",
                 "message": f"已调用 Windows 默认音频播放器打开「{mf.original_name}」",
             }
-        import winsound
-
-        # 先清空可能残留的播放任务，再异步推送至本机默认物理声卡
-        winsound.PlaySound(None, 0)
-        winsound.PlaySound(str(abs_path), winsound.SND_FILENAME | winsound.SND_ASYNC)
+        deck = get_local_audio_deck()
+        st = deck.dispatch("play", media_id=mf.id, file_path=str(abs_path), position_ms=0)
         return {
             "ok": True,
             "media_id": mf.id,
             "original_name": mf.original_name,
             "mode": "speaker",
-            "message": f"正在通过本机物理扬声器直出播放「{mf.original_name}」",
+            "deck": st.to_dict(),
+            "message": f"正在通过本机物理扬声器播放「{mf.original_name}」（支持精准暂停、续播与拖动定位）",
         }
 
     return {
@@ -353,8 +364,80 @@ def stop_audio_on_local_speaker(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     _get_project_or_404(db, project_id)
-    if sys.platform == "win32":
-        import winsound
+    st = get_local_audio_deck().dispatch("stop")
+    return {"ok": True, "deck": st.to_dict(), "message": "已停止本机物理扬声器音频播放"}
 
-        winsound.PlaySound(None, 0)
-    return {"ok": True, "message": "已停止本机物理扬声器音频播放"}
+
+@router.post(
+    "/audio/deck",
+    summary="精准本机物理声卡播控（支持播放/暂停/断点续播/毫秒级拖动 Seek 与 A/B 无缝切轨）",
+)
+def control_local_audio_deck(
+    project_id: str,
+    payload: LocalAudioDeckControlRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    _get_project_or_404(db, project_id)
+    file_path: str | None = None
+    if payload.media_id:
+        mf = db.get(MediaFile, payload.media_id)
+        if not mf or not Path(mf.abs_path).is_file():
+            raise NotFoundError("音频文件", payload.media_id)
+        if not mf.mime_type.startswith("audio/"):
+            raise ConflictError("仅允许对已入库的 audio/* 媒体文件执行本机声卡播控。")
+        file_path = str(Path(mf.abs_path).resolve())
+
+    if payload.dry_run:
+        return {
+            "supported": True,
+            "state": "paused" if payload.action == "pause" else ("stopped" if payload.action == "stop" else "playing"),
+            "media_id": payload.media_id,
+            "position_ms": payload.position_ms or 0,
+            "duration_ms": 0,
+            "message": f"deck dry_run: {payload.action}",
+        }
+
+    st = get_local_audio_deck().dispatch(
+        payload.action,
+        media_id=payload.media_id,
+        file_path=file_path,
+        position_ms=payload.position_ms,
+        auto_play=payload.auto_play,
+    )
+    return st.to_dict()
+
+
+@router.get(
+    "/audio/deck/status",
+    summary="查询本机物理声卡播控器实时播放状态与精确毫秒位置",
+)
+def get_local_audio_deck_status(
+    project_id: str,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    _get_project_or_404(db, project_id)
+    return get_local_audio_deck().dispatch("status").to_dict()
+
+
+@router.get(
+    "/audio/{media_id}/waveform",
+    summary="提取音频真实 PCM 视觉波形轮廓（72 段振幅），供前端可视化进度条点击精准定位",
+)
+def get_audio_waveform_peaks(
+    project_id: str,
+    media_id: str,
+    buckets: int = 72,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    _get_project_or_404(db, project_id)
+    mf = db.get(MediaFile, media_id)
+    if not mf or not Path(mf.abs_path).is_file():
+        raise NotFoundError("音频文件", media_id)
+    if not mf.mime_type.startswith("audio/"):
+        raise ConflictError("仅支持对 audio/* 文件提取波形。")
+    peaks = compute_wav_waveform_peaks(Path(mf.abs_path), buckets=buckets)
+    return {
+        "media_id": mf.id,
+        "duration_ms": mf.duration_ms or 0,
+        "peaks": peaks,
+    }

@@ -9,6 +9,8 @@ import {
   Film,
   Layers,
   Music,
+  Pause,
+  Play,
   Plus,
   RefreshCw,
   ShieldAlert,
@@ -20,7 +22,7 @@ import {
   Volume2,
   Waves,
 } from "lucide-react";
-import { API_BASE, ApiClientError, api, mediaAbsoluteUrl } from "@/lib/api";
+import { API_BASE, ApiClientError, api } from "@/lib/api";
 import { formatBytes } from "@/lib/labels";
 import type {
   AudioMixConfigItem,
@@ -91,101 +93,44 @@ export function TimelineMixerPanel({
   const [mixProgress, setMixProgress] = useState(0);
   const [mixStatusText, setMixStatusText] = useState("");
 
-  // 本机声卡直出试听 & Web Audio 实时电平表状态
-  const [localPlayingId, setLocalPlayingId] = useState<string | null>(null);
-  const [audioLevels, setAudioLevels] = useState<number[]>([8, 12, 10, 14, 11, 16, 13, 10, 14, 12, 9, 13, 11, 8, 10, 7]);
-  const [meterActive, setMeterActive] = useState(false);
-  const masterAudioRef = useRef<HTMLAudioElement | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
-  const connectedElRef = useRef<HTMLAudioElement | null>(null);
-  const rafRef = useRef<number | null>(null);
+  // 统一广播级本机声卡精准播控状态（支持 Play / Pause / Resume / Seek / Instant A-B 切轨）
+  const [abTrack, setAbTrack] = useState<"master" | "dry">("master");
+  const [deckState, setDeckState] = useState<"playing" | "paused" | "stopped">("stopped");
+  const [deckPosMs, setDeckPosMs] = useState<number>(0);
+  const [deckDurMs, setDeckDurMs] = useState<number>(0);
+  const [deckBusy, setDeckBusy] = useState(false);
+  const [wavePeaks, setWavePeaks] = useState<number[]>(() =>
+    Array.from({ length: 72 }, (_, i) => 18 + Math.round(Math.abs(Math.sin(i * 0.35)) * 55))
+  );
+  const deckStateRef = useRef(deckState);
+  deckStateRef.current = deckState;
 
+  // 组件卸载或切项目时自动停播，防止残留背景声音
   useEffect(() => {
     return () => {
-      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
-      if (audioCtxRef.current) {
-        void audioCtxRef.current.close().catch(() => undefined);
+      if (deckStateRef.current === "playing" || deckStateRef.current === "paused") {
+        void api.controlLocalAudioDeck(project.id, { action: "stop" }).catch(() => undefined);
       }
     };
-  }, []);
+  }, [project.id]);
 
-  const startMasterMeter = useCallback(() => {
-    const el = masterAudioRef.current;
-    if (!el) return;
-    setMeterActive(true);
-    try {
-      if (!audioCtxRef.current || connectedElRef.current !== el) {
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        const ctx = new AudioCtx();
-        const src = ctx.createMediaElementSource(el);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 64;
-        src.connect(analyser);
-        analyser.connect(ctx.destination);
-        audioCtxRef.current = ctx;
-        analyserRef.current = analyser;
-        connectedElRef.current = el;
-      }
-      if (audioCtxRef.current.state === "suspended") {
-        void audioCtxRef.current.resume().catch(() => undefined);
-      }
-      const analyser = analyserRef.current;
-      if (!analyser) return;
-      const bins = new Uint8Array(analyser.frequencyBinCount);
-      const tick = () => {
-        if (!masterAudioRef.current || masterAudioRef.current.paused || masterAudioRef.current.ended) {
-          setMeterActive(false);
-          return;
+  // 播放期间每 220ms 校准本机 MCI 物理硬件真实位置（到尾自动停止归零）
+  useEffect(() => {
+    if (deckState !== "playing") return;
+    const timer = window.setInterval(async () => {
+      try {
+        const st = await api.getLocalAudioDeckStatus(project.id);
+        setDeckPosMs(st.position_ms || 0);
+        if (st.duration_ms > 0) setDeckDurMs(st.duration_ms);
+        if (st.state !== "playing") {
+          setDeckState(st.state);
         }
-        analyser.getByteFrequencyData(bins);
-        const nextBars: number[] = [];
-        for (let i = 0; i < 16; i++) {
-          const val = bins[i] ?? 0;
-          nextBars.push(Math.max(8, Math.min(100, Math.round((val / 255) * 100))));
-        }
-        setAudioLevels(nextBars);
-        rafRef.current = window.requestAnimationFrame(tick);
-      };
-      if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
-      rafRef.current = window.requestAnimationFrame(tick);
-    } catch {
-      // 浏览器策略限制时仍保持正常播放
-    }
-  }, []);
-
-  const stopMasterMeter = useCallback(() => {
-    setMeterActive(false);
-    if (rafRef.current !== null) {
-      window.cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    setAudioLevels([8, 12, 10, 14, 11, 16, 13, 10, 14, 12, 9, 13, 11, 8, 10, 7]);
-  }, []);
-
-  const handlePlayLocalSpeaker = async (mediaId: string, label: string, mode: "speaker" | "system_app" = "speaker") => {
-    try {
-      const res = await api.playTimelineAudioLocal(project.id, mediaId, mode);
-      if (mode === "speaker" && res.ok) {
-        setLocalPlayingId(mediaId);
+      } catch {
+        // ignore transient poll
       }
-      onNotify(res.message || `正在本机播放「${label}」`, "ok");
-    } catch (err) {
-      onNotify(err instanceof ApiClientError ? err.message : "调用本机声卡播放失败", "error");
-    }
-  };
-
-  const handleStopLocalSpeaker = async () => {
-    try {
-      await api.stopTimelineAudioLocal(project.id);
-      setLocalPlayingId(null);
-      onNotify("已停止本机物理扬声器播放", "info");
-    } catch (err) {
-      onNotify(err instanceof ApiClientError ? err.message : "停止本机播放失败", "error");
-    }
-  };
+    }, 220);
+    return () => window.clearInterval(timer);
+  }, [deckState, project.id]);
 
   const loadTimeline = useCallback(async () => {
     setLoading(true);
@@ -354,6 +299,142 @@ export function TimelineMixerPanel({
     () => ir?.tracks.find((t) => t.id === "A1")?.clips[0] || null,
     [ir]
   );
+  const activeDeckMediaId = useMemo(() => {
+    if (abTrack === "dry" && a1Clip?.media_id) return a1Clip.media_id;
+    return report?.mix_media_id || a1Clip?.media_id || null;
+  }, [a1Clip, abTrack, report]);
+
+  const activeDeckTotalMs = useMemo(() => {
+    if (deckDurMs > 0) return deckDurMs;
+    if (abTrack === "dry" && a1Clip?.duration_ms) return a1Clip.duration_ms;
+    return report?.duration_ms || totalMs;
+  }, [a1Clip, abTrack, deckDurMs, report, totalMs]);
+
+  // 加载当前选定母带/干声的真实 72 段 PCM 波形轮廓
+  useEffect(() => {
+    if (!activeDeckMediaId) return;
+    let cancelled = false;
+    api
+      .getAudioWaveform(project.id, activeDeckMediaId, 72)
+      .then((res) => {
+        if (!cancelled && res.peaks.length > 0) {
+          setWavePeaks(res.peaks);
+          if (res.duration_ms > 0) setDeckDurMs(res.duration_ms);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDeckMediaId, project.id]);
+
+  const handleDeckTogglePlay = async () => {
+    if (!activeDeckMediaId || deckBusy) return;
+    setDeckBusy(true);
+    try {
+      if (deckState === "playing") {
+        const st = await api.controlLocalAudioDeck(project.id, { action: "pause" });
+        setDeckState(st.state);
+        setDeckPosMs(st.position_ms);
+      } else if (deckState === "paused") {
+        const st = await api.controlLocalAudioDeck(project.id, {
+          action: "resume",
+          media_id: activeDeckMediaId,
+          position_ms: deckPosMs,
+        });
+        setDeckState(st.state);
+        setDeckPosMs(st.position_ms);
+        if (st.duration_ms > 0) setDeckDurMs(st.duration_ms);
+      } else {
+        const startAt = deckPosMs >= activeDeckTotalMs - 150 ? 0 : deckPosMs;
+        const st = await api.controlLocalAudioDeck(project.id, {
+          action: "play",
+          media_id: activeDeckMediaId,
+          position_ms: startAt,
+        });
+        setDeckState(st.state);
+        setDeckPosMs(st.position_ms);
+        if (st.duration_ms > 0) setDeckDurMs(st.duration_ms);
+      }
+    } catch (err) {
+      onNotify(err instanceof ApiClientError ? err.message : "音频播控失败", "error");
+    } finally {
+      setDeckBusy(false);
+    }
+  };
+
+  const handleDeckStop = async () => {
+    setDeckBusy(true);
+    try {
+      const st = await api.controlLocalAudioDeck(project.id, { action: "stop" });
+      setDeckState(st.state);
+      setDeckPosMs(0);
+    } catch (err) {
+      onNotify(err instanceof ApiClientError ? err.message : "停止播放失败", "error");
+    } finally {
+      setDeckBusy(false);
+    }
+  };
+
+  const handleDeckSeek = async (targetMs: number) => {
+    if (!activeDeckMediaId) return;
+    const clamped = Math.max(0, Math.min(activeDeckTotalMs, Math.round(targetMs)));
+    setDeckPosMs(clamped);
+    try {
+      const st = await api.controlLocalAudioDeck(project.id, {
+        action: "seek",
+        media_id: activeDeckMediaId,
+        position_ms: clamped,
+        auto_play: deckState === "playing",
+      });
+      setDeckState(st.state);
+      setDeckPosMs(st.position_ms);
+    } catch (err) {
+      onNotify(err instanceof ApiClientError ? err.message : "定位跳转失败", "error");
+    }
+  };
+
+  const handleSwitchAB = async (target: "master" | "dry") => {
+    if (target === abTrack) return;
+    const nextMediaId = target === "dry" ? a1Clip?.media_id : report?.mix_media_id;
+    if (!nextMediaId) return;
+    setAbTrack(target);
+    if (deckState === "playing") {
+      try {
+        const st = await api.controlLocalAudioDeck(project.id, {
+          action: "play",
+          media_id: nextMediaId,
+          position_ms: deckPosMs,
+        });
+        setDeckState(st.state);
+        setDeckPosMs(st.position_ms);
+      } catch (err) {
+        onNotify(err instanceof ApiClientError ? err.message : "A/B 实时切轨失败", "error");
+      }
+    } else if (deckState === "paused") {
+      try {
+        const st = await api.controlLocalAudioDeck(project.id, {
+          action: "seek",
+          media_id: nextMediaId,
+          position_ms: deckPosMs,
+          auto_play: false,
+        });
+        setDeckState(st.state);
+        setDeckPosMs(st.position_ms);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const handleOpenSystemApp = async (mediaId: string) => {
+    try {
+      const res = await api.playTimelineAudioLocal(project.id, mediaId, "system_app");
+      onNotify(res.message, "info");
+    } catch (err) {
+      onNotify(err instanceof ApiClientError ? err.message : "调用系统播放器失败", "error");
+    }
+  };
   const a2Clips = useMemo(
     () => ir?.tracks.find((t) => t.id === "A2")?.clips || [],
     [ir]
@@ -855,120 +936,145 @@ export function TimelineMixerPanel({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-[var(--accent-border)] bg-[#121318] p-3.5">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[12px]">
-                  <span className="font-semibold text-[var(--accent-bright)]">
-                    <Volume2 className="mr-1 inline h-3.5 w-3.5" />
-                    最终三轨母带（48kHz 立体声 · {formatBytes(report.size_bytes)} · {formatMs(report.duration_ms)}）
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {localPlayingId === report.mix_media_id ? (
-                      <button
-                        type="button"
-                        onClick={() => void handleStopLocalSpeaker()}
-                        className="inline-flex items-center gap-1 rounded-lg border border-red-400/45 bg-red-500/20 px-2.5 py-1 text-[11.5px] font-semibold text-red-200 hover:bg-red-500/30"
-                      >
-                        <Square className="h-3 w-3 fill-current" />
-                        停止本机发声
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => void handlePlayLocalSpeaker(report.mix_media_id, "最终三轨母带", "speaker")}
-                        className="pill-mercury inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11.5px] font-semibold"
-                      >
-                        <Volume2 className="h-3.5 w-3.5" />
-                        本机扬声器直听母带
-                      </button>
-                    )}
+              {/* 统一广播棚拍级精准听音台（单一播放/暂停/断点续播/毫秒波形拖动 + A/B 实时无缝切轨） */}
+              <div className="rounded-xl border border-[var(--accent-border)] bg-[#121318] p-4">
+                {/* A/B 实时对照切换胶囊 */}
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex rounded-lg border border-[var(--border-strong)] bg-[#090a0d] p-0.5 text-[11.5px]">
                     <button
                       type="button"
-                      onClick={() => void handlePlayLocalSpeaker(report.mix_media_id, "最终三轨母带", "system_app")}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[#0c0d10] px-2 py-1 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                      title="使用 Windows 系统默认播放器打开"
+                      onClick={() => void handleSwitchAB("master")}
+                      className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                        abTrack === "master"
+                          ? "bg-[var(--accent-surface)] text-[var(--accent-bright)]"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
                     >
-                      <ExternalLink className="h-3 w-3" />
-                      系统播放器
+                      A · 三轨混音母带 ({report.integrated_lufs.toFixed(1)} LUFS)
                     </button>
-                  </div>
-                </div>
-
-                {/* Web Audio 16 频段实时响度电平表 */}
-                <div className="mb-2 flex h-7 items-end gap-1 rounded-lg border border-[var(--border-subtle)] bg-[#08090c] px-2.5 py-1">
-                  {audioLevels.map((lvl, idx) => (
-                    <div
-                      key={idx}
-                      className="flex-1 rounded-sm transition-all duration-75"
-                      style={{
-                        height: `${lvl}%`,
-                        background:
-                          lvl > 82
-                            ? "#F87171"
-                            : lvl > 55
-                              ? "#F2C94C"
-                              : meterActive
-                                ? "#34D399"
-                                : "rgba(148,163,184,0.35)",
-                      }}
-                    />
-                  ))}
-                  <span className="ml-2 shrink-0 text-[10.5px] text-[var(--text-muted)]">
-                    {meterActive ? "信号输出中" : "实时 VU 表"}
-                  </span>
-                </div>
-
-                <audio
-                  ref={masterAudioRef}
-                  controls
-                  crossOrigin="anonymous"
-                  preload="metadata"
-                  onPlay={startMasterMeter}
-                  onPause={stopMasterMeter}
-                  onEnded={stopMasterMeter}
-                  src={mediaAbsoluteUrl(report.mix_stream_url) || undefined}
-                  className="h-9 w-full"
-                />
-
-                <p className="mt-2 text-[11px] leading-relaxed text-[var(--text-muted)]">
-                  提示：IDE 右侧内置预览窗默认屏蔽系统音频输出（静音沙箱）；请点击上方「本机扬声器直听母带」即刻通过电脑声卡试听，或在 Chrome/Edge 打开 <code className="text-[var(--accent-bright)]">http://127.0.0.1:3000</code>。
-                </p>
-              </div>
-
-              {a1Clip?.stream_url && a1Clip.media_id && (
-                <div className="rounded-xl border border-[var(--border-subtle)] bg-[#121318] p-3">
-                  <div className="mb-1.5 flex items-center justify-between gap-2 text-[11.5px]">
-                    <span className="text-[var(--text-muted)]">
-                      对照：A1 原始人声干声（无拟音、无 BGM 闪避）
-                    </span>
-                    {localPlayingId === a1Clip.media_id ? (
+                    {a1Clip?.media_id && (
                       <button
                         type="button"
-                        onClick={() => void handleStopLocalSpeaker()}
-                        className="inline-flex items-center gap-1 rounded-md border border-red-400/40 bg-red-500/15 px-2 py-0.5 text-[11px] text-red-200"
+                        onClick={() => void handleSwitchAB("dry")}
+                        className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                          abTrack === "dry"
+                            ? "bg-[var(--accent-surface)] text-[var(--accent-bright)]"
+                            : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        }`}
                       >
-                        <Square className="h-2.5 w-2.5 fill-current" />
-                        停止干声
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => void handlePlayLocalSpeaker(a1Clip.media_id!, "A1 原始人声干声", "speaker")}
-                        className="inline-flex items-center gap-1 rounded-md border border-[var(--border-strong)] bg-[#0c0d10] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--accent-bright)]"
-                      >
-                        <Volume2 className="h-3 w-3" />
-                        本机直听 A/B 对照
+                        B · A1 人声干声对照
                       </button>
                     )}
                   </div>
-                  <audio
-                    controls
-                    crossOrigin="anonymous"
-                    preload="metadata"
-                    src={mediaAbsoluteUrl(a1Clip.stream_url) || undefined}
-                    className="h-9 w-full"
-                  />
+                  <span className="tabular text-[11.5px] text-[var(--text-muted)]">
+                    48kHz 立体声 · {formatBytes(report.size_bytes)}
+                  </span>
                 </div>
-              )}
+
+                {/* 72 段真实 PCM 可点击波形轨 */}
+                <div
+                  className="mb-2.5 flex h-14 cursor-pointer items-end gap-[2px] rounded-xl border border-[var(--border-subtle)] bg-[#08090c] px-2.5 py-2"
+                  title="点击波形任意位置精准跳转"
+                >
+                  {wavePeaks.map((pk, idx) => {
+                    const ratio = activeDeckTotalMs > 0 ? deckPosMs / activeDeckTotalMs : 0;
+                    const barPos = (idx + 0.5) / wavePeaks.length;
+                    const passed = barPos <= ratio;
+                    const isHead = Math.abs(barPos - ratio) < 1 / wavePeaks.length;
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => void handleDeckSeek((idx / wavePeaks.length) * activeDeckTotalMs)}
+                        className="h-full flex-1 flex items-end focus:outline-none"
+                        aria-label={`跳转至 ${formatMs((idx / wavePeaks.length) * activeDeckTotalMs)}`}
+                      >
+                        <span
+                          className="w-full rounded-[2px] transition-all duration-100"
+                          style={{
+                            height: `${pk}%`,
+                            background: isHead
+                              ? "#FFFFFF"
+                              : passed
+                                ? deckState === "playing"
+                                  ? "#F2C94C"
+                                  : "#D4AF37"
+                                : "rgba(148,163,184,0.28)",
+                          }}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* 精确毫秒拖动进度滑块 */}
+                <div className="mb-3 flex items-center gap-2.5">
+                  <span className="tabular w-12 text-[11.5px] font-semibold text-[var(--accent-bright)]">
+                    {formatMs(deckPosMs)}
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(1000, activeDeckTotalMs)}
+                    step={100}
+                    value={Math.min(deckPosMs, Math.max(1000, activeDeckTotalMs))}
+                    onChange={(e) => void handleDeckSeek(Number(e.target.value))}
+                    className="h-1.5 flex-1 cursor-pointer accent-[#F2C94C]"
+                  />
+                  <span className="tabular w-12 text-right text-[11.5px] text-[var(--text-muted)]">
+                    {formatMs(activeDeckTotalMs)}
+                  </span>
+                </div>
+
+                {/* 唯一统一播控按键栏 */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={deckBusy || !activeDeckMediaId}
+                      onClick={() => void handleDeckTogglePlay()}
+                      className="btn-mercury inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-[12.5px] font-semibold disabled:opacity-50"
+                    >
+                      {deckState === "playing" ? (
+                        <>
+                          <Pause className="h-3.5 w-3.5 fill-current" />
+                          暂停播放
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-3.5 w-3.5 fill-current" />
+                          {deckState === "paused" ? "继续播放" : "开始播放"}
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={deckBusy || deckState === "stopped"}
+                      onClick={() => void handleDeckStop()}
+                      className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-strong)] bg-[#0c0d10] px-3 py-1.5 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                    >
+                      <Square className="h-3 w-3 fill-current" />
+                      停止归零
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => activeDeckMediaId && void handleOpenSystemApp(activeDeckMediaId)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-strong)] bg-[#0c0d10] px-2.5 py-1 text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    title="使用 Windows 系统默认播放器打开"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    系统播放器
+                  </button>
+                </div>
+
+                <p className="mt-2.5 text-[11px] leading-relaxed text-[var(--text-muted)]">
+                  <Volume2 className="mr-1 inline h-3 w-3 text-emerald-300" />
+                  本机声卡精准播控已接管：点暂停即毫秒刹停、再点从断点续播，点击波形或拖动滑块可任意跳转，播放中切换 A/B 可同时间点无缝对比母带与人声干声。
+                </p>
+              </div>
             </div>
           ) : (
             <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border-strong)] py-10 text-center">

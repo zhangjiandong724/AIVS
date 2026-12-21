@@ -729,4 +729,37 @@ export const api = {
     request<{ ok: boolean; message: string }>(`/api/v1/projects/${projectId}/timeline/audio/stop-local`, {
       method: "POST",
     }),
+  controlLocalAudioDeck: (
+    projectId: string,
+    body: {
+      action: "play" | "pause" | "resume" | "seek" | "stop" | "status";
+      media_id?: string | null;
+      position_ms?: number | null;
+      auto_play?: boolean;
+    }
+  ) =>
+    request<{
+      supported: boolean;
+      state: "playing" | "paused" | "stopped";
+      media_id: string | null;
+      position_ms: number;
+      duration_ms: number;
+      message: string;
+    }>(`/api/v1/projects/${projectId}/timeline/audio/deck`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  getLocalAudioDeckStatus: (projectId: string) =>
+    request<{
+      supported: boolean;
+      state: "playing" | "paused" | "stopped";
+      media_id: string | null;
+      position_ms: number;
+      duration_ms: number;
+      message: string;
+    }>(`/api/v1/projects/${projectId}/timeline/audio/deck/status`),
+  getAudioWaveform: (projectId: string, mediaId: string, buckets = 72) =>
+    request<{ media_id: string; duration_ms: number; peaks: number[] }>(
+      `/api/v1/projects/${projectId}/timeline/audio/${mediaId}/waveform?buckets=${buckets}`
+    ),
 };

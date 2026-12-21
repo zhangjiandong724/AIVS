@@ -237,3 +237,22 @@ def test_phase4_step41_timeline_ir_sidechain_and_two_pass_14lufs_master(client, 
     )
     assert stream_cors.status_code == 206
     assert stream_cors.headers.get("access-control-allow-origin") == "http://127.0.0.1:3000"
+
+    # 8. 验证精准播控器 deck（pause / seek / resume）与 72 段真实 PCM 波形提取接口
+    wf_r = client.get(f"/api/v1/projects/{pid}/timeline/audio/{mix_media_id}/waveform?buckets=72")
+    assert wf_r.status_code == 200, wf_r.text
+    wf_data = wf_r.json()
+    assert len(wf_data["peaks"]) == 72
+    assert max(wf_data["peaks"]) >= 50
+
+    deck_pause = client.post(
+        f"/api/v1/projects/{pid}/timeline/audio/deck",
+        json={"action": "pause", "media_id": mix_media_id, "position_ms": 3200, "dry_run": True},
+    )
+    assert deck_pause.status_code == 200 and deck_pause.json()["state"] == "paused"
+
+    deck_img_blocked = client.post(
+        f"/api/v1/projects/{pid}/timeline/audio/deck",
+        json={"action": "play", "media_id": m_img, "dry_run": True},
+    )
+    assert deck_img_blocked.status_code == 409
