@@ -336,7 +336,7 @@ export function Upscale4080Panel({
             </div>
             <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-black/50">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-[#8b95a7] via-[#f2c94c] to-[#e5e9f0] transition-all duration-300"
+                className="h-full rounded-full bg-gradient-to-r from-emerald-600 via-emerald-400 to-emerald-300 transition-all duration-300"
                 style={{ width: `${Math.max(4, Math.min(100, jobProgress))}%` }}
               />
             </div>

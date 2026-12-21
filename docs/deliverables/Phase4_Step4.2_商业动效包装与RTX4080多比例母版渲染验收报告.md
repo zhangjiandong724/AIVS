@@ -53,7 +53,22 @@
 
 ---
 
-## 三、红队自爆测试（负面用例）
+## 三、Rev.2 REVISE 根因排查、同步硬门禁与绿色进度条升级实录
+
+- **负责人反馈**：视频进度条不同步，要求查明根因修正并严格认证防返工，同时将进度条改为绿色。
+- **物理级根因定位（`ffprobe` 数据包级穿透检查）**：
+  1. 初版 13 段独立 `h264_nvenc` 编码默认开启了 B 帧（`has_b_frames=2`、`ctts.entries=1126`），采用 `concat -c:v copy` 硬拼时在段间边界与片尾产生 `dts=-0.033s` / `dts=N/A` 与拼接时间间隙，导致浏览器 `<video>` 进度条与解码帧错位/拖动回弹；
+  2. 原生 `<video controls>` 为灰白色进度条，更新周期粗糙（250–500ms）且缺乏 `isSeeking` 防回弹锁。
+- **彻底修复与防返工硬门禁**：
+  1. **零 B-frame 恒定帧率单轨封装**：全链路强制 `-bf 0 -g 15 -video_track_timescale 30000`，整片封装强制 `setpts=N/(30*TB)` + `-r 30 -fps_mode cfr`（每 0.5 秒一个 IDR 关键帧，彻底消除 `ctts` 与拼接跳变）；
+  2. **强制物理同步门禁 `verify_mp4_timeline_sync()`**：写入每次渲染的 `qc_passed` 一票否决与自动化 pytest 断言，要求 `has_b_frames == 0`、`pts_anomalies == 0`、`missing_dts == 0`、`av_sync_delta_ms <= 150ms`；
+  3. **60fps 翡翠绿自定义精准同步进度条**：在 `MasterPackagingPanel` 实现 `requestAnimationFrame`（60fps）直读 `video.currentTime` 驱动的翡翠绿进度条（`#10B981 → #34D399`）+ `isSeekingRef` 防拖动回弹锁 + 倍速/重头/全屏控制，并将 `TimelineMixerPanel`、`Upscale4080Panel`、`AnimaticStudioPanel` 进度条统一更新为翡翠绿。
+- **AURORA X1 新批次 `mb_fcb6a1b919` 真机实测认证（`9:16` / `16:9` / `1:1` 全部一致）**：
+  - `fps = 30.000`、`has_b_frames = 0`、`pts_anomalies = 0`、`av_sync_delta_ms = 4 ms`（仅 0.12 帧误差）、`black_frame_count = 0`、`-14.40 LUFS`、`-1.20 dBTP`、`sync_verified = true`、`all_qc_passed = true`！
+
+---
+
+## 四、红队自爆测试（负面用例）
 
 1. **空时间轴强行渲染**：无 `V1` 片段调 `/masters/render` → 返回 **`409 Conflict` (`NO_TIMELINE_CLIPS`)**。
 2. **版权未核验素材拦截干净母版**：含 `unverified` 锚图且 `require_clean_master=True` → 返回 **`409 Conflict` (`UNLICENSED_MEDIA_BLOCKED`)**，零入队。

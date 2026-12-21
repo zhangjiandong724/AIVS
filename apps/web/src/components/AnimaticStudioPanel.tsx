@@ -468,7 +468,7 @@ export function AnimaticStudioPanel({
             </div>
             <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
               <div
-                className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
+                className="h-full rounded-full bg-gradient-to-r from-emerald-600 via-emerald-400 to-emerald-300 transition-all duration-300"
                 style={{ width: `${Math.max(4, liveProgress)}%` }}
               />
             </div>

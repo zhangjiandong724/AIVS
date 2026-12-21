@@ -1192,6 +1192,10 @@ export interface RenderedMasterArtifactItem {
   lufs_within_spec: boolean;
   true_peak_within_spec: boolean;
   watermark_burned: boolean;
+  sync_verified?: boolean;
+  av_sync_delta_ms?: number;
+  has_b_frames?: number;
+  pts_anomalies?: number;
   qc_passed: boolean;
   elapsed_ms: number;
 }

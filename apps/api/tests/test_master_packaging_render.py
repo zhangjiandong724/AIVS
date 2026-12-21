@@ -182,7 +182,7 @@ def test_phase4_step42_multiaspect_packaging_and_copyright_watermark_gate(client
 
     batch = tri_job["result"]
     assert batch["watermark_burned"] is False
-    assert batch["all_qc_passed"] is True
+    assert batch["all_qc_passed"] is True, f"QC_FAIL: {batch['artifacts'][0]}"
     assert len(batch["artifacts"]) == 3
 
     expected_dims = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080)}
@@ -193,6 +193,10 @@ def test_phase4_step42_multiaspect_packaging_and_copyright_watermark_gate(client
         assert art["integrated_lufs"] is not None and -15.0 <= art["integrated_lufs"] <= -13.0
         assert art["true_peak_dbtp"] is not None and art["true_peak_dbtp"] <= -1.0
         assert art["watermark_burned"] is False
+        assert art["sync_verified"] is True, art
+        assert art["has_b_frames"] == 0, art
+        assert art["pts_anomalies"] == 0, art
+        assert art["av_sync_delta_ms"] <= 150, art
         assert art["qc_passed"] is True
 
         # 独立 FFprobe 核验物理文件

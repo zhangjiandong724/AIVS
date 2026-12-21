@@ -582,7 +582,7 @@ export function TimelineMixerPanel({
             </div>
             <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-black/50">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-[#8b95a7] via-[#f2c94c] to-[#e5e9f0] transition-all duration-300"
+                className="h-full rounded-full bg-gradient-to-r from-emerald-600 via-emerald-400 to-emerald-300 transition-all duration-300"
                 style={{ width: `${Math.max(5, Math.min(100, mixProgress))}%` }}
               />
             </div>
@@ -997,8 +997,8 @@ export function TimelineMixerPanel({
                               ? "#FFFFFF"
                               : passed
                                 ? deckState === "playing"
-                                  ? "#F2C94C"
-                                  : "#D4AF37"
+                                  ? "#34D399"
+                                  : "#10B981"
                                 : "rgba(148,163,184,0.28)",
                           }}
                         />
@@ -1009,7 +1009,7 @@ export function TimelineMixerPanel({
 
                 {/* 精确毫秒拖动进度滑块 */}
                 <div className="mb-3 flex items-center gap-2.5">
-                  <span className="tabular w-12 text-[11.5px] font-semibold text-[var(--accent-bright)]">
+                  <span className="tabular w-12 text-[11.5px] font-semibold text-emerald-300">
                     {formatMs(deckPosMs)}
                   </span>
                   <input
@@ -1019,7 +1019,7 @@ export function TimelineMixerPanel({
                     step={100}
                     value={Math.min(deckPosMs, Math.max(1000, activeDeckTotalMs))}
                     onChange={(e) => void handleDeckSeek(Number(e.target.value))}
-                    className="h-1.5 flex-1 cursor-pointer accent-[#F2C94C]"
+                    className="h-1.5 flex-1 cursor-pointer accent-[#10B981]"
                   />
                   <span className="tabular w-12 text-right text-[11.5px] text-[var(--text-muted)]">
                     {formatMs(activeDeckTotalMs)}
