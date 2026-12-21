@@ -419,21 +419,36 @@ class MockImageAdapter(ImageAdapter):
 
 
 def _write_pcm_wav(path: Path, duration_s: float, freq_hz: float = 220.0, sample_rate: int = 24000) -> int:
-    """纯标准库生成柔和低音量 16-bit PCM WAV（精准时长、零外网依赖）。"""
+    """纯标准库高速生成柔和低音量 16-bit PCM WAV（精准时长、带自然句间呼吸气口、零外网依赖）。"""
+    from array import array
+
     n_frames = max(1, int(round(duration_s * sample_rate)))
+    amp = 2400.0
+    two_pi_f = 2.0 * math.pi * freq_hz / sample_rate
+    # 每 3.2 秒留一个 0.24 秒柔和呼吸气口（仅对 >= 4s 较长配音生效），便于声学静音切口对齐验证
+    cycle_len = int(sample_rate * 3.2)
+    pause_len = int(sample_rate * 0.24)
+    has_pauses = duration_s >= 4.0 and freq_hz >= 220.0
+
+    buf = array("h", [0]) * n_frames
+    for i in range(n_frames):
+        if has_pauses and i > sample_rate and (n_frames - i) > sample_rate:
+            pos_in_cycle = i % cycle_len
+            if pos_in_cycle >= (cycle_len - pause_len):
+                buf[i] = 0
+                continue
+        env = 1.0
+        if i < 400:
+            env = i / 400.0
+        elif (n_frames - i) < 400:
+            env = (n_frames - i) / 400.0
+        buf[i] = int(amp * env * math.sin(two_pi_f * i))
+
     with wave.open(str(path), "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
         wf.setframerate(sample_rate)
-        amp = 2400  # 柔和 -23 dBFS 预览音
-        frames = bytearray()
-        two_pi_f = 2.0 * math.pi * freq_hz / sample_rate
-        for i in range(n_frames):
-            # 淡入淡出包络避免爆音
-            env = min(1.0, i / 400.0, (n_frames - i) / 400.0)
-            sample = int(amp * env * math.sin(two_pi_f * i))
-            frames.extend(struct.pack("<h", sample))
-        wf.writeframes(bytes(frames))
+        wf.writeframes(buf.tobytes())
     return int(round(n_frames * 1000.0 / sample_rate))
 
 
@@ -475,7 +490,7 @@ class MockAudioTTSAdapter(AudioTTSAdapter):
             else VoiceProfile.model_validate(voice_profile or {})
         )
         cleaned = text.strip() or "商业视频配音测试"
-        duration_s = max(1.5, min(60.0, (len(cleaned) / 4.2) / profile.speed))
+        duration_s = max(1.5, min(120.0, (len(cleaned) / 4.2) / profile.speed))
 
         out_dir = _resolve_output_dir(output_dir, "mock_audio")
         target = out_dir / f"tts_{uuid.uuid4().hex[:12]}.wav"

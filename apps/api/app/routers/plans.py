@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.ad_law_radar import AdLawWarning, auto_sanitize_ad_law_text, scan_ad_law
+from app.core.audio_aligner import get_audio_alignment_state
 from app.core.creative_experts import (
     CreativeDirection,
     StrategistDiagnosis,
@@ -425,10 +426,12 @@ def list_plan_shots(
     )
     specs = load_plan_shots_as_specs(db, pv.id)
     bible_map = _load_project_bible_map(db, project)
+    align = get_audio_alignment_state(db, pv)
+    effective_target_ms = align.audio_duration_ms if (align and align.audio_duration_ms > 0) else project.target_duration_ms
     report = run_shootability_linter(
         specs,
         blueprint_type=project.blueprint_type,
-        target_duration_ms=project.target_duration_ms,
+        target_duration_ms=effective_target_ms,
         bible_assets_by_id=bible_map,
     )
     return PlanShotsWithLintResponse(

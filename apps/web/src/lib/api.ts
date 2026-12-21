@@ -1,6 +1,7 @@
 import type {
   AdapterType,
   AspectRatio,
+  AudioAlignmentPayload,
   BibleAssetItem,
   BibleAssetType,
   BlueprintType,
@@ -31,6 +32,7 @@ import type {
   SeriesItem,
   ShootabilityLintReport,
   ShotItem,
+  ShotMutationResponse,
   ShotSpecInputItem,
   SkillRecipeItem,
   SkillScope,
@@ -402,5 +404,93 @@ export const api = {
     request<LintPreviewResponse>(`/api/v1/projects/${projectId}/plans/lint-preview`, {
       method: "POST",
       body: JSON.stringify(body),
+    }),
+
+  // Audio-Locked Pipeline & Interactive Shot Editor (Phase 2 Step 2.4)
+  runAudioLock: (
+    projectId: string,
+    versionId: string,
+    body: {
+      source_mode: "ai_tts" | "uploaded_voice";
+      uploaded_audio_media_id?: string | null;
+      voice_id?: string;
+      speed?: number;
+      emotion?: string;
+      include_bgm?: boolean;
+      bgm_media_id?: string | null;
+      bgm_mood?: string;
+      allow_ad_law_override?: boolean;
+    }
+  ) =>
+    request<{
+      plan_version_id: string;
+      alignment: AudioAlignmentPayload;
+      shots: ShotItem[];
+      lint_report: ShootabilityLintReport;
+      ledger_entries: CostLedgerItem[];
+    }>(`/api/v1/projects/${projectId}/plans/${versionId}/audio-lock`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  getAudioLock: (projectId: string, versionId: string) =>
+    request<{ plan_version_id: string; locked: boolean; alignment: AudioAlignmentPayload | null }>(
+      `/api/v1/projects/${projectId}/plans/${versionId}/audio-lock`
+    ),
+  addShot: (
+    projectId: string,
+    versionId: string,
+    body: {
+      beat_label: string;
+      duration_ms: number;
+      shot_size: string;
+      camera_motion: string;
+      visual_desc: string;
+      narration_text?: string;
+      insert_at?: number | null;
+    }
+  ) =>
+    request<ShotMutationResponse>(`/api/v1/projects/${projectId}/plans/${versionId}/shots`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateShot: (
+    projectId: string,
+    versionId: string,
+    shotId: string,
+    body: Partial<{
+      beat_label: string;
+      duration_ms: number;
+      shot_size: string;
+      camera_motion: string;
+      visual_desc: string;
+      narration_text: string;
+    }>
+  ) =>
+    request<ShotMutationResponse>(`/api/v1/projects/${projectId}/plans/${versionId}/shots/${shotId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteShot: (projectId: string, versionId: string, shotId: string) =>
+    request<ShotMutationResponse>(`/api/v1/projects/${projectId}/plans/${versionId}/shots/${shotId}`, {
+      method: "DELETE",
+    }),
+  splitShot: (projectId: string, versionId: string, shotId: string, splitRatio = 0.5) =>
+    request<ShotMutationResponse>(`/api/v1/projects/${projectId}/plans/${versionId}/shots/${shotId}/split`, {
+      method: "POST",
+      body: JSON.stringify({ split_ratio: splitRatio }),
+    }),
+  mergeShots: (projectId: string, versionId: string, shotIdA: string, shotIdB: string) =>
+    request<ShotMutationResponse>(`/api/v1/projects/${projectId}/plans/${versionId}/shots/merge`, {
+      method: "POST",
+      body: JSON.stringify({ shot_id_a: shotIdA, shot_id_b: shotIdB }),
+    }),
+  reorderShots: (projectId: string, versionId: string, shotIds: string[]) =>
+    request<ShotMutationResponse>(`/api/v1/projects/${projectId}/plans/${versionId}/shots/reorder`, {
+      method: "POST",
+      body: JSON.stringify({ shot_ids: shotIds }),
+    }),
+  syncShotsToAudio: (projectId: string, versionId: string) =>
+    request<ShotMutationResponse>(`/api/v1/projects/${projectId}/plans/${versionId}/shots/sync-to-audio`, {
+      method: "POST",
     }),
 };

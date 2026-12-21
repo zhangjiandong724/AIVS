@@ -54,6 +54,8 @@ import { BrandMark, FloatingIcon3D, SIX_PIPELINE_STEPS, type StepId } from "./St
 import { ReferenceAnalysisPanel } from "./ReferenceAnalysisPanel";
 import { CreativeScriptPanel } from "./CreativeScriptPanel";
 import { ShootabilityLinterPanel } from "./ShootabilityLinterPanel";
+import { AudioLockPanel } from "./AudioLockPanel";
+import { AtomicShotEditorPanel } from "./AtomicShotEditorPanel";
 
 interface ProjectWorkbenchViewProps {
   project: ProjectItem;
@@ -1249,7 +1251,7 @@ export function ProjectWorkbenchView({
                   </div>
                 )}
 
-                {/* STEP 03 分镜与音轨 → 脚本与广告法（Phase 2 Step 2.3） */}
+                {/* STEP 03 分镜与音轨 → 脚本与广告法 / 配音与毫秒对齐 / 原子分镜表（Phase 2 Step 2.3 + 2.4） */}
                 {activeStepId === "step3" && activeSubId === "script" && (
                   <CreativeScriptPanel
                     project={project}
@@ -1261,6 +1263,20 @@ export function ProjectWorkbenchView({
                     onRefreshAll={onRefreshAll}
                     onNotify={onNotify}
                   />
+                )}
+                {activeStepId === "step3" && activeSubId === "audio" && (
+                  <AudioLockPanel
+                    project={project}
+                    media={media}
+                    onOpenFileDrawer={onOpenFileDrawer}
+                    onJumpToShots={() => setActiveSubId("shots")}
+                    onRefreshProjectData={loadProjectData}
+                    onRefreshAll={onRefreshAll}
+                    onNotify={onNotify}
+                  />
+                )}
+                {activeStepId === "step3" && activeSubId === "shots" && (
+                  <AtomicShotEditorPanel project={project} onNotify={onNotify} />
                 )}
 
                 {/* STEP 04 Animatic 真实锁稿门禁控制面板 */}
@@ -1326,11 +1342,11 @@ export function ProjectWorkbenchView({
                   />
                 )}
 
-                {/* Phase 2-5 标准化预留接口面板（Step 03 audio/shots / Step 04 safezone / Step 05 / Step 06） */}
+                {/* Phase 2-5 标准化预留接口面板（Step 04 safezone / Step 05 / Step 06） */}
                 {!(
                   activeStepId === "step1" ||
                   activeStepId === "step2" ||
-                  (activeStepId === "step3" && activeSubId === "script") ||
+                  activeStepId === "step3" ||
                   (activeStepId === "step4" && ["gate", "linter"].includes(activeSubId))
                 ) && (
                   <div className="max-w-3xl space-y-5">

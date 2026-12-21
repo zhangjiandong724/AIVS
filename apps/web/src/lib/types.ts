@@ -587,3 +587,56 @@ export interface LintPreviewResponse {
   lint_report_after: ShootabilityLintReport | null;
   fix_actions: string[];
 }
+
+// Phase 2 Step 2.4: Audio-Locked Forced Alignment & Interactive Atomic Shot Editor
+export interface WordAlignmentTokenItem {
+  index: number;
+  word: string;
+  start_ms: number;
+  end_ms: number;
+  confidence: number;
+}
+
+export interface SentenceAlignmentItem {
+  sentence_index: number;
+  text: string;
+  start_ms: number;
+  end_ms: number;
+  duration_ms: number;
+  word_count: number;
+}
+
+export interface BgmTrackMetaItem {
+  media_id: string;
+  original_name: string;
+  duration_ms: number;
+  stream_url: string;
+  mood: string;
+}
+
+export interface AudioAlignmentPayload {
+  engine: string;
+  source_mode: "ai_tts" | "uploaded_voice";
+  voice_id: string;
+  speed: number;
+  audio_master_media_id: string;
+  audio_master_name: string;
+  audio_stream_url: string;
+  audio_duration_ms: number;
+  integrated_lufs: number | null;
+  speech_ratio_pct: number;
+  bgm: BgmTrackMetaItem | null;
+  spoken_text: string;
+  sentences: SentenceAlignmentItem[];
+  words: WordAlignmentTokenItem[];
+  shots_total_duration_ms: number;
+  sync_delta_ms: number;
+  aligned_at: string;
+}
+
+export interface ShotMutationResponse {
+  plan_version_id: string;
+  shots: ShotItem[];
+  lint_report: ShootabilityLintReport;
+  sync_delta_ms: number | null;
+}

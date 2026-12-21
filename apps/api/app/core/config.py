@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "AIVS 2.0 Studio Engine"
-    app_version: str = "2.0.0-alpha.8"
+    app_version: str = "2.0.0-alpha.9"
     env: str = "development"
     host: str = "127.0.0.1"
     port: int = 8000

@@ -17,7 +17,7 @@ from app.core.job_engine import JobEngine
 from app.core.skills_store import SkillStore
 from app.providers.billing import BillableProviderGateway
 from app.providers.registry import ProviderRegistry
-from app.routers import bible, health, jobs, media, orders, plans, projects, providers, reference_analysis, series, skills
+from app.routers import audio_shots, bible, health, jobs, media, orders, plans, projects, providers, reference_analysis, series, skills
 from app.workers.builtin_handlers import register_builtin_handlers
 
 
@@ -110,6 +110,7 @@ def create_app(settings: Settings | None = None, *, auto_recover_jobs: bool = Tr
     app.include_router(jobs.router)
     app.include_router(providers.router)
     app.include_router(plans.router)
+    app.include_router(audio_shots.router)
     app.include_router(reference_analysis.router)
     app.include_router(skills.router)
 
