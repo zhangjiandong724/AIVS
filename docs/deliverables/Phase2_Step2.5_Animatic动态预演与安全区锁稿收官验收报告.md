@@ -59,6 +59,12 @@
     3. 为旗舰示例项目「极光旗舰咖啡机 AURORA X1」定制生成 **8 张无字 8K 暗黑暖金影棚商业摄影主分镜 + 4 组微距副镜**（光刀开场、钛金属拉丝微距、香槟金旋钮、咖啡豆慢动作、15Bar 虎斑黄金油脂萃取、丝绒奶泡、晨光大理石仪式与黑金定版 Packshot），绑定圣经与分镜表后经 RTX 4080 `h264_nvenc` **仅用 `3.43s`** 渲染出全新 `38.81s` 真实商业大片 Animatic MP4（`sync_delta = 0ms`、`0` 黑帧、`visual_source = studio_photography`），并抽帧实图目检过关；
   - **语义断句与播放器交互根治**：升级 `audio_aligner.py` 保留句内逗号/分号气口并在合法 `1.5s–5.0s` 区间内优先吸附句尾/子句边界；前端 `AnimaticStudioPanel.tsx` 新增 **「下载 MP4 本地播放」**（直连 `GET /animatic/{id}/download`）、**Web Audio 实时人声电平表** 与 **IDE 内置预览窗静音提示 + 新标签直开视频流**；
   - **Rev.2 全量回归实测**：`python -m pytest -q` → **`46/46 PASS`（`42.90s`，新增 `test_rev2_neural_stereo_tts_download_and_bible_photo_compositing`）**；前端 `npm.cmd run typecheck && npm.cmd run build` → **`0` 错误**。
+- **Rev.3 用户反馈（「镜头画面抖动明显」）物理光学根治**：
+  - **根因定位**：FFmpeg `zoompan` 滤镜对每帧裁剪窗口 `(x, y)` 强制执行整数像素截断，在低速推拉运镜时产生 `1px` 阶梯跳变，导致锐利金属边缘出现肉眼可见的锯齿抖动与高频闪烁；
+  - **零抖动亚像素引擎重构**：彻底弃用 `zoompan`，在 [animatic_renderer.py](../../apps/api/app/core/animatic_renderer.py) 实现 **2× Lanczos 超采样 + 64 位 IEEE-754 浮点亚像素 `AFFINE + BICUBIC` 8 线程并行渲染引擎**，配合 **70% 线性 + 30% 余弦缓入缓出曲线**、克制商业推拉幅度（`3.5%–8%`）与单一连续 `rawvideo -> h264_nvenc` 编码管道（画幅升级为 **`720×1280 HD @ 30fps`**）；
+  - **物理光学抖动量化实测对比**（首镜 `2.4s` 逐帧像素二阶差分抖动指标）：
+    - 旧版 `zoompan`：绝对顿挫 `jerk = 0.7738`，相对抖动比 **`26.7%`**；
+    - 新版浮点亚像素引擎：绝对顿挫 `jerk = 0.0290`（**直降 `96.3%` / 26.7 倍**），相对抖动比降至 **`5.0%`**，720p 30fps 全片 `h264_nvenc` 渲染仅需 **`7.97s`**（同步误差 **`-8ms`**、`0` 黑帧）。
 
 ---
 

@@ -32,7 +32,7 @@ router = APIRouter(prefix="/api/v1/projects/{project_id}/animatic", tags=["anima
 class AnimaticRenderRequest(BaseModel):
     plan_version_id: str | None = None
     regenerate_keyframes: bool = False
-    fps: int = Field(default=24, ge=12, le=30)
+    fps: int = Field(default=30, ge=12, le=30)
 
 
 class AnimaticRenderQueuedResponse(BaseModel):

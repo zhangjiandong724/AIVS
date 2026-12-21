@@ -291,7 +291,7 @@ export function AnimaticStudioPanel({
     try {
       const queued = await api.submitAnimaticRender(project.id, {
         regenerate_keyframes: regenKeyframes,
-        fps: 24,
+        fps: 30,
       });
       onNotify(
         `已发起 Animatic 渲染（${queued.shot_count} 镜 · 新绘关键帧 ${queued.keyframes_to_generate} 张 · 预计 ${formatCny(queued.estimated_cost_cny)}）`,
