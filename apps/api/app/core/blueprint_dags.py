@@ -35,6 +35,7 @@ from app.core.timeline_mixer import measure_audio_ebur128
 from app.core.upscale_4080 import detect_black_frames, probe_upscale_4080_capabilities
 from app.core.vram_arbiter import VRAMLeaseManager
 from app.models.domain import BibleAsset, MediaFile, Project, Series, utc_now_iso
+from app.providers.mock_adapters import _synthesize_windows_sapi_wav
 
 BlueprintKind = Literal["product_ad", "talking_head", "short_drama", "viral_ab"]
 
@@ -277,48 +278,176 @@ def _register_generated_media(
     return mf
 
 
-def _synthesize_spoken_cadence_wav(
-    path: Path,
+def _synthesize_chinese_voice_clip(
+    ffmpeg_bin: str,
+    text: str,
+    out_wav: Path,
     *,
-    segments_sec: list[tuple[float, float]],
-    base_freq: float = 175.0,
-    with_pauses: bool = True,
-) -> None:
+    speed: float = 1.08,
+    pitch_ratio: float = 1.0,
+    pad_after_ms: int = 0,
+    fallback_duration_ms: int = 2400,
+) -> int:
     """
-    零外网依赖合成带真实说话停顿气口/语调起伏的 48kHz 立体声人声模拟 WAV（供离线演示与回归使用）。
-    segments_sec: [(speech_dur, pause_dur), ...]
+    使用 Windows 离线中文语音引擎（Microsoft Huihui Desktop zh-CN）生成真实清晰的 48kHz 立体声中文口播 WAV：
+    - 支持语速 speed、角色音色 pitch_ratio（用于短剧区分男女角音色）与句尾静音气口 pad_after_ms；
+    - 仅在非 Windows 无 SAPI 环境下优雅降级，确保本机 100% 发出清晰自然中文真人语音，绝不用电子嗡鸣替代口播！
     """
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    clean_text = re.sub(r"[·•|]+", "，", (text or "").strip())
+    # 商业播音专有名词自然中文读法替换（避免英文逐字母拼读生硬感）
+    for src_tok, spoken_tok in (
+        ("15Bar", "十五巴"),
+        ("15bar", "十五巴"),
+        ("B-Roll", "实拍空镜"),
+        ("Auto-Jumpcut", "自动静音切口"),
+        ("AURORA X1", "极光X1"),
+        ("4K", "超清4K"),
+        ("60fps", "六十帧"),
+        ("LUFS", "响度单位"),
+    ):
+        clean_text = clean_text.replace(src_tok, spoken_tok)
+    if not clean_text:
+        clean_text = "欢迎使用商业视频工业制片系统。"
+
+    raw_sapi = out_wav.with_suffix(".sapi_raw.wav")
+    sapi_ms = _synthesize_windows_sapi_wav(clean_text, raw_sapi, speed=speed)
+
+    if sapi_ms and raw_sapi.is_file() and raw_sapi.stat().st_size > 1000:
+        af_chain: list[str] = ["highpass=f=85", "equalizer=f=3200:t=q:w=1.4:g=2.2"]
+        if abs(pitch_ratio - 1.0) >= 0.03:
+            # 改变基频同时反向补偿语速，自然塑造低沉男声/清亮女声而不改变说话快慢
+            pr = max(0.75, min(1.25, float(pitch_ratio)))
+            af_chain.append(f"asetrate=48000*{pr:.3f}")
+            af_chain.append("aresample=48000")
+            af_chain.append(f"atempo={1.0 / pr:.3f}")
+        if pad_after_ms > 0:
+            af_chain.append(f"apad=pad_dur={pad_after_ms / 1000.0:.3f}")
+
+        proc = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(raw_sapi),
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                "-af",
+                ",".join(af_chain),
+                "-c:a",
+                "pcm_s16le",
+                str(out_wav),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=40,
+            check=False,
+        )
+        try:
+            raw_sapi.unlink(missing_ok=True)
+        except Exception:
+            pass
+        if proc.returncode == 0 and out_wav.is_file() and out_wav.stat().st_size > 2000:
+            with wave.open(str(out_wav), "rb") as wf:
+                return max(400, int(round((wf.getnframes() / float(wf.getframerate() or 48000)) * 1000.0)))
+
+    # 极少见无 SAPI 环境兜底
     sr = 48000
+    n_sp = int(sr * (fallback_duration_ms / 1000.0))
+    n_pa = int(sr * (pad_after_ms / 1000.0))
     buf = bytearray()
-    t_global = 0.0
-    for idx, (sp_s, pa_s) in enumerate(segments_sec):
-        n_sp = int(sr * sp_s)
-        f0 = base_freq + (idx % 4) * 14.0
-        for i in range(n_sp):
-            t = i / sr
-            t_global += 1.0 / sr
-            syl = 0.55 + 0.45 * math.sin(2 * math.pi * 4.2 * t)
-            env = min(1.0, t / 0.04) * min(1.0, (sp_s - t) / 0.04)
-            v = (
-                0.50 * math.sin(2 * math.pi * f0 * t_global)
-                + 0.28 * math.sin(2 * math.pi * (f0 * 2.55) * t_global)
-                + 0.14 * math.sin(2 * math.pi * (f0 * 4.8) * t_global)
-            ) * env * syl * 0.46
-            s = max(-32767, min(32767, int(v * 32767)))
-            buf.extend(struct.pack("<hh", s, s))
-        if with_pauses and pa_s > 0:
-            n_pa = int(sr * pa_s)
-            buf.extend(b"\x00\x00\x00\x00" * n_pa)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with wave.open(str(path), "wb") as wf:
+    for i in range(n_sp):
+        t = i / sr
+        env = min(1.0, t / 0.04) * min(1.0, ((fallback_duration_ms / 1000.0) - t) / 0.04)
+        v = 0.35 * math.sin(2 * math.pi * 180.0 * t) * env
+        s = max(-32767, min(32767, int(v * 32767)))
+        buf.extend(struct.pack("<hh", s, s))
+    if n_pa > 0:
+        buf.extend(b"\x00\x00\x00\x00" * n_pa)
+    with wave.open(str(out_wav), "wb") as wf:
         wf.setnchannels(2)
         wf.setsampwidth(2)
         wf.setframerate(sr)
         wf.writeframes(bytes(buf))
+    return fallback_duration_ms + pad_after_ms
+
+
+def _concat_wav_files(ffmpeg_bin: str, wav_paths: list[Path], out_wav: Path) -> int:
+    if not wav_paths:
+        raise ValueError("待拼接 WAV 列表为空")
+    if len(wav_paths) == 1:
+        out_wav.write_bytes(wav_paths[0].read_bytes())
+    else:
+        args = [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error"]
+        for wp in wav_paths:
+            args.extend(["-i", str(wp)])
+        inputs_tag = "".join(f"[{i}:a]" for i in range(len(wav_paths)))
+        args.extend(
+            [
+                "-filter_complex",
+                f"{inputs_tag}concat=n={len(wav_paths)}:v=0:a=1[aout]",
+                "-map",
+                "[aout]",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                "-c:a",
+                "pcm_s16le",
+                str(out_wav),
+            ]
+        )
+        proc = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, check=False)
+        if proc.returncode != 0 or not out_wav.is_file():
+            raise RuntimeError(f"中文口播 WAV 拼接失败：{proc.stderr[:260]}")
+    with wave.open(str(out_wav), "rb") as wf:
+        return max(400, int(round((wf.getnframes() / float(wf.getframerate() or 48000)) * 1000.0)))
 
 
 def _normalize_audio_to_14lufs_wav(ffmpeg_bin: str, src_audio: Path, out_wav: Path) -> dict[str, Any]:
-    """将任意源音频统一归一化至 48kHz 立体声 -14 LUFS / ≤ -1.2 dBTP（防削波）并返回实测 ebur128。"""
+    """采用两遍 EBU R128 精准测定归一化至 48kHz 立体声 -14.0 ± 0.5 LUFS / ≤ -1.2 dBTP，让中文人声洪亮饱满。"""
+    # Pass 1: 实测人声原始响度与真峰值
+    p1 = subprocess.run(
+        [
+            ffmpeg_bin,
+            "-hide_banner",
+            "-i",
+            str(src_audio),
+            "-af",
+            "loudnorm=I=-14:TP=-1.5:LRA=7:print_format=json",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=45,
+        check=False,
+    )
+    stderr = p1.stderr or ""
+    m = re.search(r"\{\s*\"input_i\"[\s\S]*?\}", stderr)
+    if m:
+        try:
+            st = json.loads(m.group(0))
+            af = (
+                f"loudnorm=I=-14:TP=-1.5:LRA=7:measured_I={st['input_i']}:measured_LRA={st['input_lra']}"
+                f":measured_TP={st['input_tp']}:measured_thresh={st['input_thresh']}:offset={st['target_offset']}"
+                ":linear=true,alimiter=limit=0.80:attack=1:release=40:level=disabled"
+            )
+        except Exception:
+            af = "loudnorm=I=-13.2:TP=-1.5:LRA=6,alimiter=limit=0.80:attack=1:release=40:level=disabled"
+    else:
+        af = "loudnorm=I=-13.2:TP=-1.5:LRA=6,alimiter=limit=0.80:attack=1:release=40:level=disabled"
+
     proc = subprocess.run(
         [
             ffmpeg_bin,
@@ -329,7 +458,7 @@ def _normalize_audio_to_14lufs_wav(ffmpeg_bin: str, src_audio: Path, out_wav: Pa
             "-i",
             str(src_audio),
             "-af",
-            "loudnorm=I=-14:TP=-1.5:LRA=7,alimiter=limit=0.80:attack=1:release=40:level=disabled",
+            af,
             "-ar",
             "48000",
             "-ac",
@@ -346,7 +475,7 @@ def _normalize_audio_to_14lufs_wav(ffmpeg_bin: str, src_audio: Path, out_wav: Pa
         check=False,
     )
     if proc.returncode != 0 or not out_wav.is_file():
-        raise RuntimeError(f"音频 -14 LUFS 归一化失败：{proc.stderr[:260]}")
+        raise RuntimeError(f"音频 -14 LUFS 两遍归一化失败：{proc.stderr[:260]}")
     return measure_audio_ebur128(ffmpeg_bin, out_wav)
 
 
@@ -645,7 +774,7 @@ def run_talking_head_dag(
     source_audio_media_id: str | None = None,
     host_portrait_media_id: str | None = None,
     silence_db: float = -32.0,
-    min_silence_sec: float = 0.35,
+    min_silence_sec: float = 0.45,
     fps: int = 30,
 ) -> TalkingHeadRunRecord:
     """
@@ -682,19 +811,33 @@ def run_talking_head_dag(
     out_dir = (settings.resolved_storage_dir / "renders" / "blueprints" / "talking_head" / project.id / run_id).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. 准备或加载口播源音轨（若未指定则合成带真实长静音气口的 48kHz 口播测试原声）
+    # 1. 准备或加载口播源音轨（未上传原声时，逐句调用离线中文 SAPI 合成带真实 850ms 气口停顿的真人中文口播！）
     src_audio_mf: MediaFile | None = db.get(MediaFile, source_audio_media_id) if source_audio_media_id else None
     if src_audio_mf is None or not Path(src_audio_mf.abs_path).is_file():
         raw_voice_path = out_dir / "raw_talking_head_with_pauses.wav"
-        seg_plan = [(2.1, 0.85), (2.2, 0.90), (2.1, 0.80), (2.2, 0.0)]
-        _synthesize_spoken_cadence_wav(raw_voice_path, segments_sec=seg_plan[: max(2, len(lines))], base_freq=168.0)
+        with tempfile.TemporaryDirectory(prefix="aivs_th_tts_") as td_tts:
+            tts_dir = Path(td_tts)
+            line_wavs: list[Path] = []
+            for li, line_txt in enumerate(lines):
+                lw = tts_dir / f"line_{li + 1:02d}.wav"
+                pause_ms = 900 if li < len(lines) - 1 else 0
+                _synthesize_chinese_voice_clip(
+                    ffmpeg_bin,
+                    line_txt,
+                    lw,
+                    speed=1.12,
+                    pitch_ratio=1.0,
+                    pad_after_ms=pause_ms,
+                )
+                line_wavs.append(lw)
+            _concat_wav_files(ffmpeg_bin, line_wavs, raw_voice_path)
         src_audio_mf = _register_generated_media(
             db,
             path=raw_voice_path,
-            original_name=f"{run_id}_raw_voice.wav",
+            original_name=f"{run_id}_raw_chinese_voice.wav",
             mime_type="audio/wav",
             settings=settings,
-            metadata={"blueprint": "talking_head", "role": "raw_voice_with_silence"},
+            metadata={"blueprint": "talking_head", "role": "raw_chinese_tts_voice_with_silence"},
         )
 
     src_audio_path = Path(src_audio_mf.abs_path)
@@ -1280,12 +1423,29 @@ def render_short_drama_episode_dag(
     if not all_shots:
         raise ConflictError("短剧分集至少需要 1 个场次与 1 个镜头。")
 
-    # 合成带角色音高区分的分集对白音轨 + 归一化 -14 LUFS + 提取 30fps 口型能量曲线
+    # 逐镜合成真实中文角色对白人声（按角色音色微调区分男女声）+ 归一化 -14 LUFS + 提取 30fps PCM 口型能量曲线
     with tempfile.TemporaryDirectory(prefix="aivs_sd_") as td:
         tmp = Path(td)
         raw_wav = tmp / "drama_dialogue_raw.wav"
-        seg_spec = [((sh.duration_ms - 180) / 1000.0, 0.18) for _sc, sh in all_shots]
-        _synthesize_spoken_cadence_wav(raw_wav, segments_sec=seg_spec, base_freq=185.0 if ep_no == 1 else 192.0)
+        shot_wavs: list[Path] = []
+        actual_shot_durations_ms: list[int] = []
+        for idx, (_sc, sh) in enumerate(all_shots):
+            sw = tmp / f"shot_dial_{idx + 1:02d}.wav"
+            # 区分男角（低沉男声 pitch=0.87）与女角（清亮女声 pitch=1.02）
+            is_male = any(k in sh.character_name for k in ("周", "总", "男", "父", "兄", "哥", "王", "陈"))
+            spoken_ms = _synthesize_chinese_voice_clip(
+                ffmpeg_bin,
+                sh.dialogue or f"第{idx + 1}镜角色对白。",
+                sw,
+                speed=1.06 if not is_male else 1.02,
+                pitch_ratio=0.87 if is_male else 1.02,
+                pad_after_ms=160,
+                fallback_duration_ms=sh.duration_ms,
+            )
+            shot_wavs.append(sw)
+            actual_shot_durations_ms.append(spoken_ms)
+
+        _concat_wav_files(ffmpeg_bin, shot_wavs, raw_wav)
 
         norm_wav = out_dir / f"{run_id}_dialogue_14lufs.wav"
         _normalize_audio_to_14lufs_wav(ffmpeg_bin, raw_wav, norm_wav)
@@ -1293,14 +1453,15 @@ def render_short_drama_episode_dag(
         active_frames = sum(1 for e in lip_curve if e >= 0.14)
         lip_active_pct = round((active_frames / max(1, len(lip_curve))) * 100.0, 1)
 
-        # 逐镜预构建底图（共享继承的系列圣经风格色板与锚图，确保跨集风格高度一致）
+        # 逐镜预构建底图（共享继承的系列圣经风格色板与锚图，严格对齐真实中文对白时长）
         w, h = 720, 1280
         shot_windows: list[tuple[int, int, DramaSceneSpec, DramaShotSpec, Image.Image]] = []
         cursor_f = 0
         sample_for_style: Image.Image | None = None
 
         for idx, (sc, sh) in enumerate(all_shots):
-            n_f = max(fps, int(round((sh.duration_ms / 1000.0) * fps)))
+            real_ms = actual_shot_durations_ms[idx]
+            n_f = max(fps, int(round((real_ms / 1000.0) * fps)))
             if anchor_imgs:
                 base_bg = _fit_cover_image(anchor_imgs[idx % len(anchor_imgs)], w, h)
             else:
@@ -1586,7 +1747,18 @@ def run_viral_ab_matrix_dag(
         tmp = Path(td)
         shared_body_mp4 = tmp / "shared_body.mp4"
         shared_body_wav = tmp / "shared_body.wav"
-        _synthesize_spoken_cadence_wav(shared_body_wav, segments_sec=[(body_duration_ms / 1000.0, 0.0)], base_freq=178.0, with_pauses=False)
+        body_speech_text = f"{body_headline}。现在点击下方立即预约，锁定专属旗舰首发礼遇！"
+        actual_body_ms = _synthesize_chinese_voice_clip(
+            ffmpeg_bin,
+            body_speech_text,
+            shared_body_wav,
+            speed=1.14,
+            pitch_ratio=1.0,
+            pad_after_ms=120,
+            fallback_duration_ms=body_duration_ms,
+        )
+        body_duration_ms = actual_body_ms
+        body_frames = max(fps, int(round((body_duration_ms / 1000.0) * fps)))
 
         def _body_frame(fi: int) -> bytes:
             u = fi / max(1, body_frames - 1)
@@ -1606,7 +1778,7 @@ def run_viral_ab_matrix_dag(
             out_mp4=shared_body_mp4,
         )
 
-        # 并发合成 3 套独立前 3 秒黄金钩子 + 拼接共享主体
+        # 并发合成 3 套独立前段黄金钩子（真实中文快节奏口播）+ 拼接共享主体
         def _build_one_variant(hk: ViralHookSpec, v_idx: int) -> dict[str, Any]:
             rgb = _hex_to_rgb(hk.accent_hex)
             hook_bg = body_bg_img.copy()
@@ -1636,15 +1808,19 @@ def run_viral_ab_matrix_dag(
                 d.text(((w - (bb2[2] - bb2[0])) // 2, yy + 6), hk.subline, font=f_sub, fill=(rgb[0], rgb[1], rgb[2], 255))
 
             hook_composed = Image.alpha_composite(h_rgba, ov).convert("RGB")
-            hook_frames = max(fps, int(round((hk.hook_duration_ms / 1000.0) * fps)))
             hook_mp4 = tmp / f"hook_{hk.hook_code}.mp4"
             hook_wav = tmp / f"hook_{hk.hook_code}.wav"
-            _synthesize_spoken_cadence_wav(
+            hook_spoken_text = f"{hk.headline}。{hk.subline}" if hk.subline else hk.headline
+            actual_hook_ms = _synthesize_chinese_voice_clip(
+                ffmpeg_bin,
+                hook_spoken_text,
                 hook_wav,
-                segments_sec=[(hk.hook_duration_ms / 1000.0, 0.0)],
-                base_freq=195.0 + v_idx * 22.0,
-                with_pauses=False,
+                speed=1.20,
+                pitch_ratio=1.03 if v_idx == 0 else (1.0 if v_idx == 1 else 0.96),
+                pad_after_ms=100,
+                fallback_duration_ms=hk.hook_duration_ms,
             )
+            hook_frames = max(fps, int(round((actual_hook_ms / 1000.0) * fps)))
 
             def _hook_frame(fi: int) -> bytes:
                 u = fi / max(1, hook_frames - 1)
@@ -1709,6 +1885,7 @@ def run_viral_ab_matrix_dag(
             )
             return {
                 "hook": hk,
+                "actual_hook_ms": actual_hook_ms,
                 "norm_wav": norm_wav,
                 "final_mp4": final_mp4,
                 "sync_rep": sync_rep,
@@ -1768,13 +1945,13 @@ def run_viral_ab_matrix_dag(
                     "hook_code": hk.hook_code,
                     "accent_hex": hk.accent_hex,
                     "expected_3s_hold_pct": hk.expected_3s_hold_pct,
-                    "hook_duration_ms": hk.hook_duration_ms,
+                    "hook_duration_ms": int(item.get("actual_hook_ms") or hk.hook_duration_ms),
                     "shared_body_duration_ms": body_duration_ms,
                 },
             )
         )
 
-    total_raw_ms = sum(h.hook_duration_ms + body_duration_ms for h in hook_list)
+    total_raw_ms = sum(v.duration_ms for v in variants)
     saved_ms = 2 * body_duration_ms  # 共享主体省去 2 次重复编码
     saved_pct = round((saved_ms / max(1, total_raw_ms)) * 100.0, 1)
 

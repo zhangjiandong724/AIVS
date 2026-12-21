@@ -36,7 +36,7 @@ class RunTalkingHeadRequest(BaseModel):
     source_audio_media_id: str | None = None
     host_portrait_media_id: str | None = None
     silence_db: float = Field(default=-32.0, ge=-50.0, le=-15.0)
-    min_silence_sec: float = Field(default=0.35, ge=0.15, le=2.0)
+    min_silence_sec: float = Field(default=0.45, ge=0.15, le=2.0)
     fps: int = Field(default=30, ge=24, le=30)
 
 
