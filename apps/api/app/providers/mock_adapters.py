@@ -4,6 +4,8 @@ import asyncio
 import hashlib
 import json
 import math
+import os
+import shutil
 import struct
 import subprocess
 import time
@@ -336,8 +338,99 @@ def _write_minimal_png(path: Path) -> None:
     path.write_bytes(png)
 
 
+def _wrap_chinese_lines(text: str, max_chars_per_line: int = 16, max_lines: int = 4) -> str:
+    """将中文视觉描述按行宽优雅折行，用于故事板关键帧居中展示。"""
+    clean = " ".join((text or "").replace("\r", " ").replace("\n", " ").split())
+    if not clean:
+        return "商业影棚构图分镜预演"
+    lines: list[str] = []
+    cur = ""
+    for ch in clean:
+        cur += ch
+        if len(cur) >= max_chars_per_line:
+            lines.append(cur)
+            cur = ""
+            if len(lines) >= max_lines:
+                break
+    if cur and len(lines) < max_lines:
+        lines.append(cur)
+    if len(lines) == max_lines and len(clean) > sum(len(l) for l in lines):
+        lines[-1] = lines[-1][:-1] + "…"
+    return "\n".join(lines)
+
+
+def _find_cjk_font_path() -> str | None:
+    for cand in (
+        Path("C:/Windows/Fonts/msyh.ttc"),
+        Path("C:/Windows/Fonts/simhei.ttf"),
+        Path("C:/Windows/Fonts/msyhbd.ttc"),
+        Path("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"),
+    ):
+        if cand.is_file():
+            return cand.as_posix().replace(":", r"\:")
+    return None
+
+
+def _synthesize_windows_sapi_wav(text: str, out_path: Path, *, speed: float = 1.0) -> int | None:
+    """
+    在 Windows 上直接调用离线系统中文语音引擎（System.Speech SAPI5 / Microsoft Huihui Desktop），
+    零外网依赖、零费用产出真实清晰的中文普通话商业旁白 WAV！失败时优雅返回 None 回退。
+    """
+    if os.name != "nt":
+        return None
+    ps = shutil.which("powershell") or shutil.which("powershell.exe")
+    if not ps:
+        return None
+
+    # 将 0.6..1.6 语速映射到 SAPI Rate (-4 .. +4)
+    sapi_rate = max(-4, min(4, int(round((speed - 1.0) * 7.5))))
+    txt_tmp = out_path.with_suffix(".sapi.txt")
+    # 纯 ASCII PowerShell 脚本 + 环境变量传递 Unicode 路径，100% 免疫中文/破折号路径代码页陷阱
+    ps_inline = (
+        "Add-Type -AssemblyName System.Speech; "
+        "$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+        "$zh = $synth.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -like 'zh*' } | Select-Object -First 1; "
+        "if ($zh) { $synth.SelectVoice($zh.VoiceInfo.Name) }; "
+        f"$synth.Rate = {sapi_rate}; "
+        "$synth.Volume = 100; "
+        "$t = [System.IO.File]::ReadAllText($env:AIVS_SAPI_TXT, [System.Text.Encoding]::UTF8); "
+        "$synth.SetOutputToWaveFile($env:AIVS_SAPI_OUT); "
+        "$synth.Speak($t); "
+        "$synth.Dispose()"
+    )
+    try:
+        txt_tmp.write_text(text.strip() or "商业视频配音预演", encoding="utf-8")
+        env = dict(os.environ)
+        env["AIVS_SAPI_TXT"] = str(txt_tmp.resolve())
+        env["AIVS_SAPI_OUT"] = str(out_path.resolve())
+        proc = subprocess.run(
+            [ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_inline],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=35,
+            check=False,
+        )
+        if proc.returncode == 0 and out_path.is_file() and out_path.stat().st_size > 1000:
+            with wave.open(str(out_path), "rb") as wf:
+                frames = wf.getnframes()
+                rate = wf.getframerate() or 22050
+                return int(round(frames * 1000.0 / rate))
+    except Exception:
+        return None
+    finally:
+        try:
+            if txt_tmp.exists():
+                txt_tmp.unlink()
+        except Exception:
+            pass
+    return None
+
+
 class MockImageAdapter(ImageAdapter):
-    """离线关键帧生图驱动：用本机 FFmpeg 生成真实高清 PNG 故事板关键帧。"""
+    """离线高定分镜故事板关键帧生成器：6 套电影暗黑调色板 + 微软雅黑中文场记排版 + 立体光影构图。"""
 
     provider_name = "mock_offline"
     is_mock = True
@@ -356,7 +449,7 @@ class MockImageAdapter(ImageAdapter):
             provider=self.provider_name,
             model_name=self.model_name,
             latency_ms=1,
-            message=f"离线关键帧生成器就绪（FFmpeg={'已连接' if ffmpeg else '极简兜底'}）",
+            message=f"离线电影故事板关键帧引擎就绪（FFmpeg={'已连接' if ffmpeg else '极简兜底'}）",
             is_mock=True,
         )
 
@@ -373,57 +466,91 @@ class MockImageAdapter(ImageAdapter):
         t0 = time.perf_counter()
         out_dir = _resolve_output_dir(output_dir, "mock_frames")
         target = out_dir / f"frame_{uuid.uuid4().hex[:12]}.png"
+        opts = control_opts or {}
 
         ffmpeg = find_media_binary("ffmpeg")
         if ffmpeg:
-            valid_anchor = next((p for p in (anchor_images or []) if p and Path(p).is_file()), None)
-            if valid_anchor is not None:
-                # 优先基于圣经真实锚图做等比裁切与电影感取景框融合
-                vf = (
-                    f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-                    f"crop={width}:{height},"
-                    f"drawbox=x={int(width * 0.06)}:y={int(height * 0.06)}:w={int(width * 0.88)}:h={int(height * 0.88)}:color=#f2c94c@0.42:t=4"
+            # 6 套鲜明电影厂暗黑调色板按镜头序号严格轮换（彻底杜绝全片同色单调画面）
+            palettes = [
+                ("#14110c", "#f2c94c", "#7c5a18", "#272015"),  # 黑金影棚
+                ("#0d1726", "#60a5fa", "#1e3a8a", "#17253b"),  # 深空钛蓝
+                ("#1f121b", "#f472b6", "#831843", "#311b2a"),  # 暗夜霓虹
+                ("#0d1e19", "#34d399", "#065f46", "#163028"),  # 翡翠暗光
+                ("#171a22", "#e2e8f0", "#475569", "#262b38"),  # 铂铬水银
+                ("#21160f", "#fb923c", "#9a3412", "#342216"),  # 琥珀铜光
+            ]
+            digest = hashlib.sha256(f"{prompt}|{opts}".encode("utf-8")).digest()
+            shot_idx = int(opts.get("shot_index") or 0)
+            p_idx = (shot_idx - 1) % len(palettes) if shot_idx > 0 else (digest[0] % len(palettes))
+            bg, accent, mid, rim = palettes[p_idx]
+
+            shot_size = str(opts.get("shot_size") or "中景")
+            camera_motion = str(opts.get("camera_motion") or "微推镜头")
+            header_label = f"SHOT #{shot_idx:02d}  |  {shot_size}  |  {camera_motion}" if shot_idx > 0 else f"AIVS STORYBOARD  |  {shot_size}"
+            display_text = str(opts.get("visual_summary") or prompt).replace("[", "").replace("]", "")
+            body_desc = _wrap_chinese_lines(display_text, max_chars_per_line=15 if height > width else 24, max_lines=4)
+
+            # 按镜头序号变化立体构图坐标，配合 Ken Burns 运镜画面极富动感
+            offset_x = int((((shot_idx * 37 + digest[1]) % 100) / 100.0 - 0.5) * width * 0.14)
+            offset_y = int((((shot_idx * 53 + digest[2]) % 100) / 100.0 - 0.5) * height * 0.08)
+            card_x = max(24, int(width * 0.10))
+            card_y = max(32, int(height * 0.16))
+            card_w = width - card_x * 2
+            card_h = int(height * 0.44)
+            subj_x = max(card_x + 22, int(width * 0.24) + offset_x)
+            subj_y = max(card_y + 24, int(height * 0.24) + offset_y)
+            subj_w = int(width * 0.50)
+            subj_h = int(height * 0.24)
+
+            vf_parts = [
+                f"drawgrid=w={max(60, width // 3)}:h={max(60, height // 3)}:t=1:c=white@0.10",
+                # 主取景画框 + 暗面填充
+                f"drawbox=x={card_x}:y={card_y}:w={card_w}:h={card_h}:color={rim}@0.92:t=fill",
+                f"drawbox=x={card_x}:y={card_y}:w={card_w}:h={card_h}:color={accent}@0.75:t=3",
+                # 动态立体主体光块与镜面反光条
+                f"drawbox=x={subj_x}:y={subj_y}:w={subj_w}:h={subj_h}:color={mid}@0.90:t=fill",
+                f"drawbox=x={subj_x + 16}:y={subj_y + 16}:w={max(40, subj_w - 32)}:h={max(24, subj_h - 32)}:color={accent}@0.85:t=4",
+                f"drawbox=x={subj_x + 32}:y={subj_y + 28}:w={max(30, subj_w // 3)}:h=8:color=white@0.65:t=fill",
+                # 底部胶片节奏刻度条
+                f"drawbox=x={card_x}:y={int(height * 0.63)}:w={card_w}:h=6:color=white@0.12:t=fill",
+                f"drawbox=x={card_x}:y={int(height * 0.63)}:w={max(36, int(card_w * (((shot_idx % 8) + 1) / 8.0)))}:h=6:color={accent}@0.95:t=fill",
+            ]
+
+            font_path = _find_cjk_font_path()
+            tmp_files: list[Path] = []
+            if font_path:
+                hdr_txt = target.with_suffix(".hdr.txt")
+                body_txt = target.with_suffix(".body.txt")
+                hdr_txt.write_text(header_label, encoding="utf-8")
+                body_txt.write_text(body_desc, encoding="utf-8")
+                tmp_files.extend([hdr_txt, body_txt])
+                hdr_esc = hdr_txt.as_posix().replace(":", r"\:")
+                body_esc = body_txt.as_posix().replace(":", r"\:")
+                hdr_fs = 20 if height > width else 24
+                body_fs = 18 if height > width else 22
+                vf_parts.append(
+                    f"drawtext=fontfile='{font_path}':textfile='{hdr_esc}':fontcolor={accent}:fontsize={hdr_fs}:x={card_x + 14}:y={card_y + 16}"
                 )
-                cmd = [
-                    ffmpeg, "-y", "-v", "error",
-                    "-i", str(valid_anchor),
-                    "-vf", vf,
-                    "-frames:v", "1",
-                    str(target),
-                ]
-            else:
-                # 6 套高定电影厂暗黑调色板（确保每镜视觉迥异且在 Ken Burns 运镜下动感鲜明、绝不触发黑帧误判）
-                palettes = [
-                    ("#1d1a14", "#f2c94c", "#8a6820", "#3a2f1c"),
-                    ("#121d2d", "#60a5fa", "#1e40af", "#1e2e46"),
-                    ("#23171d", "#f472b6", "#831843", "#36202a"),
-                    ("#11221d", "#34d399", "#065f46", "#1a352c"),
-                    ("#1c1f28", "#cbd5e1", "#475569", "#2c3140"),
-                    ("#241b14", "#fb923c", "#9a3412", "#3b281c"),
-                ]
-                digest = hashlib.sha256(f"{prompt}|{control_opts}".encode("utf-8")).digest()
-                bg, accent, mid, rim = palettes[digest[0] % len(palettes)]
-                shift_x = int((digest[1] / 255.0 - 0.5) * width * 0.14)
-                shift_y = int((digest[2] / 255.0 - 0.5) * height * 0.10)
-                bx = max(20, int(width * 0.24) + shift_x)
-                by = max(20, int(height * 0.22) + shift_y)
-                bw = int(width * 0.52)
-                bh = int(height * 0.44)
-                vf = (
-                    f"drawgrid=w={max(60, width // 3)}:h={max(60, height // 3)}:t=1:c=white@0.09,"
-                    f"drawbox=x={int(width * 0.08)}:y={int(height * 0.08)}:w={int(width * 0.84)}:h={int(height * 0.84)}:color={rim}@0.85:t=fill,"
-                    f"drawbox=x={bx}:y={by}:w={bw}:h={bh}:color={mid}@0.92:t=fill,"
-                    f"drawbox=x={bx + 26}:y={by + 26}:w={max(40, bw - 52)}:h={max(40, bh - 52)}:color={accent}@0.82:t=6,"
-                    f"drawbox=x={int(width * 0.14)}:y={int(height * 0.72)}:w={int(width * 0.72)}:h={max(10, int(height * 0.015))}:color={accent}@0.90:t=fill"
+                vf_parts.append(
+                    f"drawtext=fontfile='{font_path}':textfile='{body_esc}':fontcolor=white@0.92:fontsize={body_fs}:line_spacing=8:x={card_x + 18}:y={card_y + card_h - int(card_h * 0.36)}"
                 )
+
+            try:
                 cmd = [
                     ffmpeg, "-y", "-v", "error",
                     "-f", "lavfi", "-i", f"color=c={bg}:s={width}x{height}:d=0.1",
-                    "-vf", vf,
+                    "-vf", ",".join(vf_parts),
                     "-frames:v", "1",
                     str(target),
                 ]
-            await asyncio.to_thread(subprocess.run, cmd, check=True)
+                await asyncio.to_thread(subprocess.run, cmd, check=True)
+            finally:
+                for tf in tmp_files:
+                    try:
+                        if tf.exists():
+                            tf.unlink()
+                    except Exception:
+                        pass
         else:
             _write_minimal_png(target)
 
@@ -453,30 +580,27 @@ class MockImageAdapter(ImageAdapter):
 
 
 def _write_pcm_wav(path: Path, duration_s: float, freq_hz: float = 220.0, sample_rate: int = 24000) -> int:
-    """纯标准库高速生成柔和低音量 16-bit PCM WAV（精准时长、带自然句间呼吸气口、零外网依赖）。"""
+    """纯标准库高速生成温暖清晰的电影感和声垫音 WAV（16-bit PCM、响度清晰可听、零外网依赖）。"""
     from array import array
 
     n_frames = max(1, int(round(duration_s * sample_rate)))
-    amp = 2400.0
-    two_pi_f = 2.0 * math.pi * freq_hz / sample_rate
-    # 每 3.2 秒留一个 0.24 秒柔和呼吸气口（仅对 >= 4s 较长配音生效），便于声学静音切口对齐验证
-    cycle_len = int(sample_rate * 3.2)
-    pause_len = int(sample_rate * 0.24)
-    has_pauses = duration_s >= 4.0 and freq_hz >= 220.0
+    # 柔和清晰的电影氛围三和弦（基频 + 五度 + 八度 + 缓慢呼吸 LFO，约 -16 dBFS）
+    amp = 5200.0
+    f1 = 2.0 * math.pi * freq_hz / sample_rate
+    f2 = 2.0 * math.pi * (freq_hz * 1.498) / sample_rate
+    f3 = 2.0 * math.pi * (freq_hz * 2.0) / sample_rate
+    lfo = 2.0 * math.pi * 0.35 / sample_rate
 
     buf = array("h", [0]) * n_frames
     for i in range(n_frames):
-        if has_pauses and i > sample_rate and (n_frames - i) > sample_rate:
-            pos_in_cycle = i % cycle_len
-            if pos_in_cycle >= (cycle_len - pause_len):
-                buf[i] = 0
-                continue
         env = 1.0
-        if i < 400:
-            env = i / 400.0
-        elif (n_frames - i) < 400:
-            env = (n_frames - i) / 400.0
-        buf[i] = int(amp * env * math.sin(two_pi_f * i))
+        if i < 600:
+            env = i / 600.0
+        elif (n_frames - i) < 600:
+            env = (n_frames - i) / 600.0
+        breath = 0.72 + 0.28 * math.sin(lfo * i)
+        val = 0.55 * math.sin(f1 * i) + 0.30 * math.sin(f2 * i) + 0.15 * math.sin(f3 * i)
+        buf[i] = max(-32000, min(32000, int(amp * env * breath * val)))
 
     with wave.open(str(path), "wb") as wf:
         wf.setnchannels(1)
@@ -528,7 +652,14 @@ class MockAudioTTSAdapter(AudioTTSAdapter):
 
         out_dir = _resolve_output_dir(output_dir, "mock_audio")
         target = out_dir / f"tts_{uuid.uuid4().hex[:12]}.wav"
-        actual_ms = await asyncio.to_thread(_write_pcm_wav, target, duration_s, 260.0)
+        # 优先使用本机离线 Windows SAPI5 中文普通话真人语音引擎，听感清晰真实！
+        sapi_ms = await asyncio.to_thread(_synthesize_windows_sapi_wav, cleaned, target, speed=profile.speed)
+        if sapi_ms is not None and sapi_ms >= 500:
+            actual_ms = sapi_ms
+            tts_engine = "windows_sapi5_zh_cn"
+        else:
+            actual_ms = await asyncio.to_thread(_write_pcm_wav, target, duration_s, 260.0)
+            tts_engine = "pcm_harmonic_fallback"
 
         artifact = GeneratedMediaArtifact(
             local_path=target,
@@ -536,7 +667,7 @@ class MockAudioTTSAdapter(AudioTTSAdapter):
             sha256=_sha256_file(target),
             size_bytes=target.stat().st_size,
             duration_ms=actual_ms,
-            provider_meta={"voice_id": profile.voice_id, "char_count": len(cleaned)},
+            provider_meta={"voice_id": profile.voice_id, "char_count": len(cleaned), "tts_engine": tts_engine},
         )
         usage = UsageCost(
             adapter_type="tts",
