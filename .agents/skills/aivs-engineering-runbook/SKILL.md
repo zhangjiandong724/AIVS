@@ -3,7 +3,8 @@ name: aivs-engineering-runbook
 description: >-
   AIVS 2.0 项目专属工程实施与避坑手册。当在 AIVS 工作区开发或调试 FastAPI/SQLAlchemy/SQLite WAL 后端、
   编写 ProviderAdapter/聚合网关/Skill 路由与并发预算计费测试、实现 Next.js SSE/Range 206 流媒体联调、
-  开发动态金属水银按钮/底部悬浮胶囊/Three.js 3D 导演台，或制作暗底无缝融合的 3D 悬浮雕塑图标与本地 NVENC 展映视频时激活使用。
+  开发动态金属水银按钮/底部悬浮胶囊/Three.js 3D 导演台、调试 0-B-frame 音画同步/中文 SAPI 三轨混音/LocalAudioDeck 播放控制、
+  处理 1:1 主体保全构图与审片 Pin 定向重抽闭环、或实现 Decimal 财务对账与 AIGC 元数据合规核验时激活使用。
 ---
 
 # AIVS 2.0 工程实施与避坑速查手册
@@ -75,3 +76,36 @@ description: >-
 2. **热插拔 Skill 保护与隔离边界**：
    - 内置商业影视 Skill 统一定义于 `apps/api/app/core/skills_store.py` 且标记 `is_builtin=True`，删除接口必须返回 `403 BUILTIN_SKILL_PROTECTED`；
    - 用户自定义 Skill 落盘至 `storage/skills.json`（受 `.gitignore` 的 `storage/*` 规则自动排除，避免污染 Git 仓库）。
+
+## 七、Web 视听编码、抗抖动、三轨混音与播放同步避坑铁律
+
+1. **零漂移 Web 播放编码红线（防进度条跳动与无画面）**：
+   - 所有供浏览器播放的 Animatic、镜头预览与商业母带必须输出标准 H.264（`libx264` 或 `h264_nvenc`）+ `yuv420p` + **0 B-frames（`-bf 0`）** + **CFR 恒定帧率（`-vsync cfr`）** + `-movflags +faststart` + `48kHz AAC-LC` 立体声；
+   - 严禁省略 `-bf 0`，否则浏览器 `video.currentTime` 在拖动/暂停/同步进度条时极易出现时间戳回弹与音画偏移。
+2. **Ken Burns 静态图运镜抗抖动**：
+   - 静态参考图转动态镜头时，禁止低倍率直接整数像素截断（肉眼会明显抖动）；必须先超采样放大再执行平滑亚像素插值缩放/平移，最后 `lanczos` 缩回目标分辨率。
+3. **真实离线中文人声与 `-14 LUFS` 三轨混音**：
+   - 离线无云端 TTS Key 时，**严禁用正弦波/蜂鸣合成音冒充口播**；Windows 环境统一调用本机离线中文 SAPI TTS（`Microsoft Huihui Desktop zh-CN`）生成真实可读中文口播 WAV；
+   - 三轨混音（人声 / BGM / SFX）必须保证人声绝对清晰可听（BGM 启用人声优先侧链闪避压低底噪，整体母带归一化至 `-14 LUFS`、真峰值 `≤ -1.0 dBTP`）。
+4. **播放器进度条与 `LocalAudioDeck` 双向同步防回归**：
+   - 进度条统一采用 60fps `requestAnimationFrame` 读取 `video.currentTime` 渲染翡翠绿渐变（`#10B981 → #34D399`）；
+   - 当启用 Windows 本地声卡兜底（`LocalAudioDeck` / `winmm.dll` MCI）时，必须将 `<video>` 的 `play / pause / seeked / ended` 以及 React `useEffect` unmount 清理钩子与本地音频指令严格 1:1 绑定，**严禁出现“暂停后声音继续往下走”或“修改进度条后声音丢失”**。
+
+## 八、1:1 主体保全构图与审片 Pin 定向重抽闭环
+
+1. **方形参考图转 9:16 竖屏主体保全铁律**：
+   - 当关键帧或产品参考图接近 1:1 正方形（`0.85 <= w/h <= 1.20`）需要合成 9:16 竖屏镜头时，**严禁盲目使用居中放大裁切（`crop`）**（会导致画面下方或边缘核心商品如咖啡杯被切掉）；
+   - 必须改用「高斯模糊铺底 + 主体等比完整 `contain` 居中保全」构图，保证 100% 保留商品轮廓与细节。
+2. **审片打点批注修改闭环（从“待处理”到“已解决”）**：
+   - 客户打点批注不能只停留在静态列表；后端须支持按 Pin 归一化坐标 `(x, y)` 驱动局部定向修饰/重打光（如 `_apply_pin_targeted_relight`）生成候选重抽帧与 9:16 预览视频；
+   - 前端必须在卡片内嵌 **Before/After 滑动对比 + 并排对照 + 重抽视频对比抽屉** 及一键「应用替换并核销批注（`apply-rework`）」，确保每一次修改肉眼可见、可回退、可留痕。
+
+## 九、商业财务 Decimal 零误差对账与 AIGC 合规实体核验
+
+1. **财务聚合严禁裸浮点运算**：
+   - 项目花费、废片损耗、毛利与全局经营大盘汇总必须基于 `Decimal("0.0001")` + `ROUND_HALF_UP` 逐笔累加，并显式校验 `reconciliation_diff_cny == 0.0`（与 `cost_ledger` 数据库原表逐笔核对零误差）。
+2. **跨核心引擎防循环依赖**：
+   - `master_packager`、`commercial_os`、`review_portal` 与 `blueprint_dags` 之间存在交叉查询时，次级依赖必须采用函数内局部延迟导入（Lazy Import），避免应用启动或 pytest 收集阶段触发 `ImportError`。
+3. **AIGC 合规与版权门禁二进制实测**：
+   - 未通过版权校验的 `unverified` 素材在清洁母版模式下必须硬拦截 `409 UNLICENSED_MEDIA_BLOCKED`，仅允许在 `preview` 模式下自动烧录物理动态水印；
+   - MP4 写入显式安全区角标与隐式元数据（`-metadata comment=AIGC_CONTENT_DISCLOSURE:{...}` / `CN-AIGC-2025-LABEL`）后，**必须通过独立 `ffprobe -v error -show_entries format_tags -print_format json` 读取物理容器验证落盘成功**，不得仅凭内存返回值判通过。
