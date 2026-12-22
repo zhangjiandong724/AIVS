@@ -925,8 +925,9 @@ class MockVideoAdapter(VideoAdapter):
         digest = hashlib.sha256(f"{prompt}|{first_frame}|{last_frame}|{uuid.uuid4().hex}".encode("utf-8")).digest()
         variant_idx = digest[0] % 4
 
-        # 根据首帧原始纵横比决定竖屏/横屏尺寸，Draft 档保持轻量极速以便并发 4 路盲选
+        # 根据首帧原始纵横比决定画幅，严禁把 1:1 方图误判为 16:9 横屏暴力裁切掉上下主体（如底部咖啡杯）！
         is_portrait = False
+        is_square_like = False
         valid_first = first_frame if (first_frame and first_frame.is_file()) else None
         valid_last = last_frame if (last_frame and last_frame.is_file()) else None
         if valid_first:
@@ -934,7 +935,11 @@ class MockVideoAdapter(VideoAdapter):
                 from PIL import Image
 
                 with Image.open(valid_first) as probe_im:
-                    is_portrait = probe_im.height > probe_im.width
+                    ratio = probe_im.width / max(1, probe_im.height)
+                    is_square_like = 0.85 <= ratio <= 1.20
+                    is_portrait = (probe_im.height > probe_im.width) or (
+                        is_square_like and ("16:9" not in prompt and "横屏" not in prompt)
+                    )
             except Exception:
                 is_portrait = False
 
@@ -948,22 +953,47 @@ class MockVideoAdapter(VideoAdapter):
         width, height = dims
         ffmpeg = find_media_binary("ffmpeg")
 
+        def _prepare_canvas_preserve_subject(raw_img: Any, tw: int, th: int) -> Any:
+            """
+            完整主体构图适配：
+            - 若原图与目标画幅纵横比差异 > 0.16（例如 1:1 商业产品图放进 9:16 竖屏），
+              采用暗黑模糊影棚延展底 + 原图按宽度完整居中叠加，100% 保留杯子/产品底部与顶部主体，绝不暴力裁飞！
+            """
+            from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+
+            rgb = raw_img.convert("RGB")
+            src_ratio = rgb.width / max(1, rgb.height)
+            dst_ratio = tw / max(1, th)
+            if abs(src_ratio - dst_ratio) <= 0.16:
+                return ImageOps.fit(rgb, (tw, th), method=Image.Resampling.LANCZOS)
+
+            bg = ImageOps.fit(rgb, (tw, th), method=Image.Resampling.BILINEAR)
+            bg = bg.filter(ImageFilter.GaussianBlur(radius=max(16, tw // 28)))
+            bg = ImageEnhance.Brightness(bg).enhance(0.45)
+
+            scale = min(tw / max(1, rgb.width), th / max(1, rgb.height))
+            nw = max(1, int(round(rgb.width * scale)))
+            nh = max(1, int(round(rgb.height * scale)))
+            fg = rgb.resize((nw, nh), Image.Resampling.LANCZOS)
+            bg.paste(fg, ((tw - nw) // 2, (th - nh) // 2))
+            return bg
+
         def _render_take_mp4() -> None:
             if not ffmpeg:
                 target.write_bytes(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom")
                 return
 
             if valid_first:
-                from PIL import Image, ImageEnhance, ImageOps
+                from PIL import Image, ImageEnhance
 
                 n_frames = max(24, int(round(safe_dur * fps)))
                 ss_w, ss_h = width * 2, height * 2
                 with Image.open(valid_first) as raw_f:
-                    im_first = ImageOps.fit(raw_f.convert("RGB"), (ss_w, ss_h), method=Image.Resampling.LANCZOS)
+                    im_first = _prepare_canvas_preserve_subject(raw_f, ss_w, ss_h)
                 im_last = None
                 if valid_last:
                     with Image.open(valid_last) as raw_l:
-                        im_last = ImageOps.fit(raw_l.convert("RGB"), (ss_w, ss_h), method=Image.Resampling.LANCZOS)
+                        im_last = _prepare_canvas_preserve_subject(raw_l, ss_w, ss_h)
 
                 # 4 种差异化 Take 运镜 + 影调风格，让盲选池每路 Take 肉眼可辨差异
                 contrast_shifts = [1.02, 1.09, 0.98, 1.12]

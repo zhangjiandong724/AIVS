@@ -4,6 +4,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from PIL import Image, ImageDraw
+
 from app.core.media_probe import find_media_binary
 from app.models.domain import PlanVersion, Project, Shot, utc_now_iso
 
@@ -191,7 +193,19 @@ def test_phase5_step52_lightweight_frameio_pin_mapping_and_overlimit_change_orde
     assert local_ov["comments"][0]["shot_index"] == 4
     assert local_ov["comments"][0]["timecode_str"] == "00:12.400"
 
-    # Rev.1 验证：带客户原话一键局部重抽 Shot #4（含未锁 Animatic 409 红队拦截 + 锁稿后 202 派发成功）
+    # 绑定一张 1:1 商业产品方形关键帧（底部画一个金色杯子），验证重抽不裁飞杯子 + Before/After 局部精修对比！
+    sq_img = tmp_path / "shot4_square_cup.png"
+    im_sq = Image.new("RGB", (800, 800), (14, 16, 22))
+    d_sq = ImageDraw.Draw(im_sq)
+    d_sq.rectangle([280, 120, 520, 360], fill=(80, 85, 96), outline=(242, 201, 76), width=6)
+    d_sq.rectangle([260, 520, 540, 740], fill=(160, 110, 48), outline=(255, 220, 120), width=8)
+    im_sq.save(sq_img, format="PNG")
+    m_sq = client.post("/api/v1/media/mount", json={"path": str(sq_img), "license_status": "owned"}).json()["media"]["id"]
+    shot4.keyframe_media_id = m_sq
+    db_session.add(shot4)
+    db_session.commit()
+
+    # Rev.2 验证：带客户原话一键局部重抽 Shot #4（含未锁 Animatic 409 红队拦截 + 锁稿后 202 产出 Before/After + 竖屏保杯子）
     r_rw_block = client.post(f"/api/v1/projects/{pid}/reviews/comments/{pin['id']}/rework-shot", json={"take_count": 2})
     assert r_rw_block.status_code == 409, r_rw_block.text
     assert r_rw_block.json()["error"]["code"] == "ANIMATIC_NOT_LOCKED"
@@ -206,6 +220,9 @@ def test_phase5_step52_lightweight_frameio_pin_mapping_and_overlimit_change_orde
     rw_data = r_rw_ok.json()
     assert rw_data["shot_id"] == shot4.id
     assert rw_data["shot_index"] == 4
+    assert rw_data["before_preview_url"] is not None
+    assert rw_data["after_preview_url"] is not None
+    assert "完整保留原主体构图" in rw_data["applied_adjustments"]
     assert "00:12.400 处机身左上角高光略过曝" in rw_data["patched_prompt"]
     deadline = time.perf_counter() + 60.0
     job_status = ""
@@ -217,16 +234,22 @@ def test_phase5_step52_lightweight_frameio_pin_mapping_and_overlimit_change_orde
         time.sleep(0.25)
     assert job_status == "succeeded"
 
-    # 核验工作台列表自动带上已派发返工 Job ID
-    local_after_rw = client.get(f"/api/v1/projects/{pid}/reviews").json()
-    assert local_after_rw["comments"][0]["rework_job_id"] == rw_data["job_id"]
+    # 验证 1:1 方图重抽后为 9:16 竖屏（height > width，绝不被切成 16:9 横屏切掉底部杯子！）
+    vf_after = client.get(f"/api/v1/projects/{pid}/video-factory").json()
+    s4_vf = next(s for s in vf_after["shots"] if s["shot_id"] == shot4.id)
+    assert len(s4_vf["takes"]) >= 2
+    assert s4_vf["takes"][-1]["height"] > s4_vf["takes"][-1]["width"]
 
-    # 导演在工作台标记已解决
-    r_res = client.patch(
-        f"/api/v1/projects/{pid}/reviews/comments/{pin['id']}",
-        json={"resolved": True},
-    )
-    assert r_res.status_code == 200 and r_res.json()["resolved"] is True
+    # 核验工作台列表自动带上 Before/After 对比链接与新重抽视频链接，并支持一键采纳定稿
+    local_after_rw = client.get(f"/api/v1/projects/{pid}/reviews").json()
+    c0 = local_after_rw["comments"][0]
+    assert c0["rework_job_id"] == rw_data["job_id"]
+    assert c0["before_preview_url"] and c0["after_preview_url"] and c0["after_video_url"]
+
+    r_apply = client.post(f"/api/v1/projects/{pid}/reviews/comments/{pin['id']}/apply-rework")
+    assert r_apply.status_code == 200, r_apply.text
+    assert r_apply.json()["resolved"] is True
+    assert r_apply.json()["rework_applied"] is True
 
     # 4. Phase 5 红线 #2 核心验证 2：连续提交第 1/2/3 轮改稿 -> 第 3 轮触发超次变更提示与增补单！
     r_rev1 = client.post(f"/api/v1/review-portal/{token}/request-revision", json={"reason": "第 1 轮常规精修"}).json()

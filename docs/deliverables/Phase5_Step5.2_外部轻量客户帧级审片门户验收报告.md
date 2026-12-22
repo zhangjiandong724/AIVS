@@ -51,9 +51,21 @@
   2. 前端内部工作台 `06 剪辑与交付 → 客户帧级审片` 每条待处理批注右侧新增液态金属水银按钮 **「带此批注一键局部重抽 Shot #N」**，与 **「标记已解决」** 并排成闭环，一键重抽 → 05 选 Take → 一键标记已解决同步外部客户门户转绿「已处理」；
   3. 自动化测试 `test_client_review_portal.py` 已补强 Animatic 409 守卫与 `202` 带原话派发重抽 `succeeded` 全验证（`1.33s PASS`）。
 
+## 四、 Rev.2 深度修正（彻底修复方图切飞杯子 Bug + 内置 Before/After 修改前后对比器）
+
+- **用户指出问题**：点击「带此批注一键局部重抽 Shot #5」后“重抽后杯子没了，改完后我要看对比效果”。
+- **双根因精准定位**：
+  1. `MockVideoAdapter.submit_and_poll` 原判断 `is_portrait = height > width` 将 `1:1` 方形商品图（`shot_04_golden_crema_extraction.png`）误判为 `16:9` 横屏并用 `ImageOps.fit` 裁掉了上下 44%，直接把画面底部的咖啡杯切飞；
+  2. 重抽未对原关键帧执行基于客户 Pin 坐标与指令（如「此处反光增强20%」）的真实局部光影精修，且前端缺少修改前后直观可视化对比与一键采纳。
+- **彻底修正方案**：
+  1. 修复 [mock_adapters.py](file:///g:/Antigravity/AIVS%20%E2%80%94%20AI%20Video%20Studio/apps/api/app/providers/mock_adapters.py)：`1:1` 方图默认输出 `9:16` 竖屏，且凡源图与目标画幅比差异 `> 0.16` 统一采用暗黑模糊影棚延展底 + 原图 100% 完整居中叠加（绝不裁飞底部杯子/主体）；真机重抽 Take #10 实测输出 **`540×960` 竖屏完整主体**；
+  2. 新增 Pin 定向局部光影精修引擎 `_apply_pin_targeted_relight()`（[review_portal.py](file:///g:/Antigravity/AIVS%20%E2%80%94%20AI%20Video%20Studio/apps/api/app/core/review_portal.py)）：以客户打点 `(40%, 59%)` 为中心生成羽化径向光罩，按指令百分比执行真实 **Specular Bloom 镜面反光增强 +20% / 边缘锐度 +22%**（或局部压暗），100% 完整保留杯子与机身；
+  3. 前端 `ClientReviewPortalPanel` 内置 **Before / After 对比抽屉**（支持 **交互式翡翠绿滑杆对比 / 左右并排对比 / 新重抽 9:16 完整视频播放**），并新增 `POST .../apply-rework` 一键 **「采纳此精修定稿并标记已解决」**，同步让外部审片页转绿「已处理」；
+  4. 增强版测试 `test_client_review_portal.py`（含 1:1 方图保杯子竖屏断言 + Before/After + `apply-rework`） **`2.94s PASS`**，前端构建 **`0` 报错**。
+
 ---
 
-## 四、 诚实披露的已知局限与后续衔接
+## 五、 诚实披露的已知局限与后续衔接
 
 1. **外网手机访问说明**：当前外链基地址为本机局域网/回环 `http://127.0.0.1:3000/review/{token}`；如发给异地公网甲方手机直接审片，只需配合 Cloudflare Tunnel / 内网穿透把 `3000` 与 `8000` 端口映射到 HTTPS 域名即可零改代码公网使用。
 2. **最后一步衔接（全案大结局）**：待您签收 Step 5.2 后，全案仅剩最后一步 **Phase 5 · Step 5.3（商业经营毛利/废片率大盘误差 ¥0.00 对账 + 物理级版权水印门禁总验 + AIGC 显式角标与隐式元数据合规开关）**！

@@ -965,6 +965,11 @@ export const api = {
       `/api/v1/projects/${projectId}/reviews/comments/${commentId}/rework-shot`,
       { method: "POST", body: JSON.stringify({ take_count: takeCount }) }
     ),
+  applyCommentRework: (projectId: string, commentId: string) =>
+    request<ReviewCommentItem>(
+      `/api/v1/projects/${projectId}/reviews/comments/${commentId}/apply-rework`,
+      { method: "POST" }
+    ),
   updateChangeOrderStatus: (
     projectId: string,
     changeOrderId: string,

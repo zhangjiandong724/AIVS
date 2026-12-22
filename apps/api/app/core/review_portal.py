@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import re
 import secrets
 import subprocess
 import time
@@ -10,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -27,7 +30,7 @@ from app.core.job_engine import JobEngine
 from app.core.master_packager import load_master_render_batches
 from app.core.media_probe import find_media_binary, probe_media_file
 from app.core.timeline_mixer import load_saved_timeline_ir
-from app.models.domain import ClientOrder, MediaFile, PlanVersion, Project, ReviewComment, Shot, utc_now_iso
+from app.models.domain import ClientOrder, MediaFile, PlanVersion, Project, ReviewComment, Shot, ShotTake, utc_now_iso
 from app.providers.registry import ProviderRegistry
 
 ReviewMilestone = Literal["animatic", "rough_cut", "final_cut"]
@@ -81,6 +84,11 @@ class ReviewCommentRead(BaseModel):
     resolved: bool
     rework_job_id: str | None = None
     rework_dispatched_at: str | None = None
+    before_preview_url: str | None = None
+    after_preview_url: str | None = None
+    after_video_url: str | None = None
+    applied_adjustments: str | None = None
+    rework_applied: bool = False
     created_at: str
 
 
@@ -94,6 +102,11 @@ class CommentShotReworkResponse(BaseModel):
     take_count: int
     estimated_cost_cny: float
     patched_prompt: str
+    before_media_id: str | None = None
+    before_preview_url: str | None = None
+    after_keyframe_media_id: str | None = None
+    after_preview_url: str | None = None
+    applied_adjustments: str = ""
     message: str
 
 
@@ -607,6 +620,20 @@ def _serialize_comments(
                 db, settings=settings, project=project, timestamp_ms=r.timestamp_ms
             )
         rw_info = reworks_map.get(r.id) if isinstance(reworks_map, dict) else None
+        # 若返工重抽已产出最新 Take 视频，自动提取供前端 Before/After 动态视频对比
+        after_video_url: str | None = None
+        if isinstance(rw_info, dict) and r.shot_id:
+            latest_take = (
+                db.execute(
+                    select(ShotTake)
+                    .where(ShotTake.shot_id == r.shot_id)
+                    .order_by(ShotTake.take_no.desc())
+                )
+                .scalars()
+                .first()
+            )
+            if latest_take and latest_take.raw_media_id:
+                after_video_url = f"/api/v1/media/{latest_take.raw_media_id}/stream"
         out.append(
             ReviewCommentRead(
                 id=r.id,
@@ -624,6 +651,11 @@ def _serialize_comments(
                 resolved=bool(r.resolved),
                 rework_job_id=rw_info.get("job_id") if isinstance(rw_info, dict) else None,
                 rework_dispatched_at=rw_info.get("dispatched_at") if isinstance(rw_info, dict) else None,
+                before_preview_url=rw_info.get("before_preview_url") if isinstance(rw_info, dict) else None,
+                after_preview_url=rw_info.get("after_preview_url") if isinstance(rw_info, dict) else None,
+                after_video_url=after_video_url,
+                applied_adjustments=rw_info.get("applied_adjustments") if isinstance(rw_info, dict) else None,
+                rework_applied=bool(rw_info.get("applied")) if isinstance(rw_info, dict) else False,
                 created_at=r.created_at,
             )
         )
@@ -916,6 +948,94 @@ def update_change_order_status(
     return ChangeOrderRecord.model_validate(target)
 
 
+def _apply_pin_targeted_relight(
+    src_path: Path,
+    out_path: Path,
+    *,
+    comment_text: str,
+    coord_x_norm: float | None,
+    coord_y_norm: float | None,
+) -> str:
+    """
+    Pin 坐标定向物理光影精修引擎（100% 完整保留原图全部主体，绝不丢杯子/产品）：
+    - 解析自然语言批注中的光影指令与百分比（如「此处反光增强20%」「压暗10%」「暖金」「锐化」）；
+    - 以客户打点 (x, y) 为中心生成平滑高斯径向光罩，在高光与受光区执行真实的镜面反光增强或压暗收敛，
+      产出清晰可肉眼对比的 After 精修关键帧 PNG。
+    """
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with Image.open(src_path) as im_raw:
+        base = im_raw.convert("RGB")
+    w, h = base.size
+
+    txt = comment_text or ""
+    m_pct = re.search(r"(\d+(?:\.\d+)?)\s*%", txt)
+    raw_pct = float(m_pct.group(1)) if m_pct else 20.0
+    mag = max(0.08, min(0.65, raw_pct / 100.0))
+
+    is_darken = any(k in txt for k in ("压暗", "减弱", "暗一点", "降暗", "过曝", "柔和", "降低反光"))
+    is_brighten = any(k in txt for k in ("增强", "提亮", "反光", "高光", "亮一点", "加强", "增亮"))
+    is_warm = any(k in txt for k in ("暖", "金", "琥珀", "温润"))
+    is_cool = any(k in txt for k in ("冷", "蓝", "银", "科技"))
+    is_sharp = any(k in txt for k in ("锐", "清晰", "细节"))
+
+    cx = int(round((coord_x_norm if coord_x_norm is not None else 0.50) * w))
+    cy = int(round((coord_y_norm if coord_y_norm is not None else 0.50) * h))
+
+    # 构造以打点为中心的高斯羽化径向光罩（0..255）
+    rad_x = max(48, int(w * 0.34))
+    rad_y = max(48, int(h * 0.34))
+    mask = Image.new("L", (w, h), 0)
+    md = ImageDraw.Draw(mask)
+    md.ellipse([cx - rad_x, cy - rad_y, cx + rad_x, cy + rad_y], fill=255)
+    mask = mask.filter(ImageFilter.GaussianBlur(radius=max(24, int(min(w, h) * 0.14))))
+
+    actions_desc: list[str] = []
+    if is_darken and not ("增强" in txt):
+        # 局部高光收敛压暗：降低亮度并轻度收敛高光过曝
+        darkened = ImageEnhance.Brightness(base).enhance(max(0.55, 1.0 - mag * 1.15))
+        darkened = ImageEnhance.Contrast(darkened).enhance(1.0 + mag * 0.25)
+        result = Image.composite(darkened, base, mask)
+        actions_desc.append(f"Pin({cx * 100 // max(1, w)}%,{cy * 100 // max(1, h)}%) 局部高光压暗 -{raw_pct:.0f}%")
+    else:
+        # 局部镜面反光增强（默认针对「反光增强 / 提亮」）：
+        # 1) 提取原图高光受光区做 Specular Bloom 镜面反光提亮（不漂白暗底）；
+        # 2) 在打点附近叠加柔和电影级暖金/中性镜面反光与微对比度提升！
+        boost = mag * 1.45 if is_brighten else mag
+        bright = ImageEnhance.Brightness(base).enhance(1.0 + boost * 0.85)
+        bright = ImageEnhance.Contrast(bright).enhance(1.0 + boost * 0.55)
+
+        # 提取受光面高光（亮度 > 95 的玻璃/金属/咖啡油脂反光边缘）做真实镜面高光溢光
+        gray = base.convert("L")
+        spec_mask = gray.point(lambda p: int(min(255, max(0, (p - 75) * 2.1))))
+        spec_glow = base.filter(ImageFilter.GaussianBlur(radius=max(6, min(w, h) // 70)))
+        spec_glow = ImageEnhance.Brightness(spec_glow).enhance(1.35 + boost * 0.9)
+        if is_warm or ("反光" in txt and not is_cool):
+            r_ch, g_ch, b_ch = spec_glow.split()
+            r_ch = r_ch.point(lambda p: min(255, int(p * 1.08)))
+            g_ch = g_ch.point(lambda p: min(255, int(p * 1.03)))
+            spec_glow = Image.merge("RGB", (r_ch, g_ch, b_ch))
+        elif is_cool:
+            r_ch, g_ch, b_ch = spec_glow.split()
+            b_ch = b_ch.point(lambda p: min(255, int(p * 1.10)))
+            spec_glow = Image.merge("RGB", (r_ch, g_ch, b_ch))
+
+        # 将镜面高光与亮部混合，再通过打点径向光罩精确融合进原图（完整保留主体零裁切）
+        local_enhanced = ImageChops.screen(bright, ImageEnhance.Brightness(spec_glow).enhance(0.32 + boost * 0.45))
+        combined_mask = ImageChops.multiply(mask, spec_mask.point(lambda p: max(90, p)))
+        result = Image.composite(local_enhanced, base, combined_mask)
+        actions_desc.append(
+            f"Pin({cx * 100 // max(1, w)}%,{cy * 100 // max(1, h)}%) 局部镜面反光增强 +{raw_pct:.0f}% (Specular Bloom)"
+        )
+
+    if is_sharp or ("反光" in txt):
+        result = ImageEnhance.Sharpness(result).enhance(1.22)
+        actions_desc.append("边缘锐度 +22%")
+
+    actions_desc.append("100% 完整保留原主体构图")
+    result.save(out_path, format="PNG")
+    return " · ".join(actions_desc)
+
+
 def dispatch_comment_shot_rework(
     db: Session,
     *,
@@ -928,9 +1048,10 @@ def dispatch_comment_shot_rework(
     take_count: int = 2,
 ) -> CommentShotReworkResponse:
     """
-    将外部客户帧级批注原话直接注入对应原子镜头的提示词，并派发单镜局部重抽返工任务：
+    将外部客户帧级批注原话转化为真实 Pin 定向局部精修（100% 保留杯子/主体）+ 单镜局部重抽返工任务：
     - 严守 Animatic-First（409）与预算熔断器（402）双门禁；
-    - 仅重抽被批注命中的单个 Shot，其余合格镜头 100% 保留不重跑！
+    - 先基于原关键帧执行真实局部光影精修生成 After 对比帧，再以该精修帧为首帧派发单镜局部重抽，
+      并在批注卡中提供修改前 (Before) vs 修改后 (After) 实时可视化对比与一键采纳！
     """
     project = db.get(Project, project_id)
     if not project:
@@ -964,6 +1085,54 @@ def dispatch_comment_shot_rework(
     if est_total > 0:
         assert_within_budget_cap(db, project, est_total, reservation_registry=reservations)
 
+    # 1. 若镜头存在高清关键帧，立即在原图上执行 Pin 定向物理光影精修（100% 保留原主体如杯子/机身）
+    before_mf = db.get(MediaFile, shot.keyframe_media_id) if shot.keyframe_media_id else None
+    before_media_id = before_mf.id if before_mf else None
+    before_preview_url = f"/api/v1/media/{before_mf.id}/stream" if before_mf else None
+    after_kf_mf: MediaFile | None = None
+    applied_desc = "已注入客户批注提示词并完整锁定主体构图"
+
+    if before_mf and Path(before_mf.abs_path).is_file() and before_mf.mime_type.startswith("image/"):
+        relight_dir = _review_dir(settings) / "rework_frames" / project.id
+        relight_dir.mkdir(parents=True, exist_ok=True)
+        after_path = relight_dir / f"rework_{row.id[:8]}_{uuid.uuid4().hex[:6]}.png"
+        applied_desc = _apply_pin_targeted_relight(
+            Path(before_mf.abs_path),
+            after_path,
+            comment_text=row.comment_text,
+            coord_x_norm=row.coord_x_norm,
+            coord_y_norm=row.coord_y_norm,
+        )
+        probe_im = probe_media_file(after_path, "image", settings)
+        after_kf_mf = MediaFile(
+            sha256=hashlib.sha256(after_path.read_bytes()).hexdigest(),
+            original_name=f"shot{int(shot.order_index) + 1:02d}_pin_relight_after.png",
+            storage_mode="generated",
+            abs_path=str(after_path.resolve()),
+            mime_type="image/png",
+            size_bytes=after_path.stat().st_size,
+            width=probe_im.width,
+            height=probe_im.height,
+            license_status="owned",
+            license_holder="AIVS 2.0 客户批注定向光影精修帧",
+            metadata_json=json.dumps(
+                {
+                    "source_before_media_id": before_mf.id,
+                    "review_comment_id": row.id,
+                    "applied_adjustments": applied_desc,
+                },
+                ensure_ascii=False,
+            ),
+            created_at=utc_now_iso(),
+        )
+        db.add(after_kf_mf)
+        db.flush()
+        # 临时用精修帧驱动本次单镜视频重抽，同时在 state 里保留 before_media_id 以便随时对照或回退
+        shot.keyframe_media_id = after_kf_mf.id
+        db.add(shot)
+        db.commit()
+        db.refresh(after_kf_mf)
+
     tc_str = format_timecode_ms(row.timestamp_ms)
     pin_desc = (
         f"画面坐标({row.coord_x_norm * 100:.0f}%,{row.coord_y_norm * 100:.0f}%)"
@@ -973,7 +1142,7 @@ def dispatch_comment_shot_rework(
     base_desc = (shot.visual_desc or shot.beat_label or "").strip()
     patched_prompt = (
         f"{base_desc} "
-        f"[客户审片定向修改 @ {tc_str} · {pin_desc} · {row.author_name}要求：{row.comment_text}]"
+        f"[客户审片定向修改 @ {tc_str} · {pin_desc} · {row.author_name}要求：{row.comment_text}；{applied_desc}]"
     ).strip()
 
     job = job_engine.enqueue(
@@ -992,6 +1161,7 @@ def dispatch_comment_shot_rework(
         max_retries=0,
     )
 
+    after_preview_url = f"/api/v1/media/{after_kf_mf.id}/stream" if after_kf_mf else None
     state = _load_project_review_state(settings, project.id)
     rw_map = state.get("comment_reworks") if isinstance(state.get("comment_reworks"), dict) else {}
     now_iso = utc_now_iso()
@@ -999,6 +1169,12 @@ def dispatch_comment_shot_rework(
         "job_id": job.id,
         "shot_id": shot.id,
         "shot_index": int(shot.order_index) + 1,
+        "before_media_id": before_media_id,
+        "before_preview_url": before_preview_url,
+        "after_keyframe_media_id": after_kf_mf.id if after_kf_mf else None,
+        "after_preview_url": after_preview_url,
+        "applied_adjustments": applied_desc,
+        "applied": False,
         "dispatched_at": now_iso,
     }
     state["comment_reworks"] = rw_map
@@ -1015,11 +1191,70 @@ def dispatch_comment_shot_rework(
         take_count=safe_takes,
         estimated_cost_cny=est_total,
         patched_prompt=patched_prompt,
+        before_media_id=before_media_id,
+        before_preview_url=before_preview_url,
+        after_keyframe_media_id=after_kf_mf.id if after_kf_mf else None,
+        after_preview_url=after_preview_url,
+        applied_adjustments=applied_desc,
         message=(
-            f"已将客户批注「{row.comment_text[:24]}」注入第 #{shot_no} 镜提示词，"
-            f"并派发 {safe_takes} 路局部重抽任务（Job {job.id[:8]}），其余合格镜头 100% 保留不重跑！"
+            f"已完成第 #{shot_no} 镜 Pin 局部精修（{applied_desc}）并派发 {safe_takes} 路完整主体重抽（Job {job.id[:8]}），"
+            "请在下方直接查看 Before / After 修改前后对比效果！"
         ),
     )
+
+
+def apply_comment_rework_and_resolve(
+    db: Session,
+    *,
+    settings: Settings,
+    project_id: str,
+    comment_id: str,
+) -> ReviewCommentRead:
+    """采纳当前批注的精修结果：自动定稿最新 Take（如有）、保留精修帧并将该批注标为已解决同步回客户门户。"""
+    project = db.get(Project, project_id)
+    if not project:
+        raise NotFoundError("制片项目", project_id)
+    row = db.get(ReviewComment, comment_id)
+    if not row or row.project_id != project.id:
+        raise NotFoundError("审片批注", comment_id)
+
+    state = _load_project_review_state(settings, project.id)
+    rw_map = state.get("comment_reworks") if isinstance(state.get("comment_reworks"), dict) else {}
+    rw = rw_map.get(row.id)
+    if isinstance(rw, dict):
+        rw["applied"] = True
+        shot_id = rw.get("shot_id") or row.shot_id
+        if shot_id:
+            shot = db.get(Shot, shot_id)
+            if shot:
+                if rw.get("after_keyframe_media_id"):
+                    shot.keyframe_media_id = rw["after_keyframe_media_id"]
+                latest_take = (
+                    db.execute(
+                        select(ShotTake)
+                        .where(ShotTake.shot_id == shot.id)
+                        .order_by(ShotTake.take_no.desc())
+                    )
+                    .scalars()
+                    .first()
+                )
+                if latest_take:
+                    all_t = db.execute(select(ShotTake).where(ShotTake.shot_id == shot.id)).scalars().all()
+                    for t in all_t:
+                        t.is_selected = 1 if t.id == latest_take.id else 0
+                        if t.id != latest_take.id:
+                            t.is_wasted = 1
+                        db.add(t)
+                    shot.selected_take_id = latest_take.id
+                db.add(shot)
+        state["comment_reworks"] = rw_map
+        _save_project_review_state(settings, project.id, state)
+
+    row.resolved = 1
+    db.add(row)
+    db.commit()
+    all_c = _serialize_comments(db, settings=settings, project=project)
+    return next(c for c in all_c if c.id == row.id)
 
 
 def build_project_review_overview(

@@ -20,6 +20,7 @@ from app.core.review_portal import (
     ReviewSessionRecord,
     RevisionSubmitResponse,
     approve_and_lock_milestone,
+    apply_comment_rework_and_resolve,
     build_project_review_overview,
     create_review_session,
     dispatch_comment_shot_rework,
@@ -212,6 +213,25 @@ def update_change_order_status_endpoint(
         project_id=project_id,
         change_order_id=change_order_id,
         new_status=payload.status,
+    )
+
+
+@router.post(
+    "/projects/{project_id}/reviews/comments/{comment_id}/apply-rework",
+    response_model=ReviewCommentRead,
+    summary="采纳该批注的 Before/After 精修对比效果：自动定稿最新 Take 并标记已解决同步回客户门户",
+)
+def apply_comment_rework_endpoint(
+    project_id: str,
+    comment_id: str,
+    db: Session = Depends(get_db),
+    vram_arbiter: VRAMLeaseManager = Depends(get_vram_arbiter),
+) -> ReviewCommentRead:
+    return apply_comment_rework_and_resolve(
+        db,
+        settings=vram_arbiter.settings,
+        project_id=project_id,
+        comment_id=comment_id,
     )
 
 

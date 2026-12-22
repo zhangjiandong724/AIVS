@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  Columns2,
   Copy,
   Crosshair,
   ExternalLink,
@@ -16,12 +17,186 @@ import {
   Sparkles,
   XCircle,
 } from "lucide-react";
-import { ApiClientError, api } from "@/lib/api";
+import { ApiClientError, api, mediaAbsoluteUrl } from "@/lib/api";
 import type {
   ProjectItem,
   ProjectReviewOverviewResponse,
+  ReviewCommentItem,
   ReviewMilestone,
 } from "@/lib/types";
+
+/** 电影级 Before / After 交互式滑杆对比器 + 重抽后完整视频预览 */
+function BeforeAfterCompareDrawer({
+  comment,
+  applying,
+  onApply,
+}: {
+  comment: ReviewCommentItem;
+  applying: boolean;
+  onApply: () => void;
+}) {
+  const [splitPct, setSplitPct] = useState(50);
+  const [viewMode, setViewMode] = useState<"slider" | "side_by_side" | "video">("slider");
+
+  if (!comment.before_preview_url || !comment.after_preview_url) return null;
+
+  const beforeSrc = mediaAbsoluteUrl(comment.before_preview_url) || "";
+  const afterSrc = mediaAbsoluteUrl(comment.after_preview_url) || "";
+  const afterVideoSrc = comment.after_video_url ? mediaAbsoluteUrl(comment.after_video_url) : null;
+
+  return (
+    <div className="mt-3 rounded-xl border border-emerald-500/30 bg-[#090a0e] p-3.5 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-[12px]">
+          <Columns2 className="h-4 w-4 text-emerald-400" />
+          <span className="font-semibold text-emerald-300">修改前后实时对比（Before / After）</span>
+          {comment.applied_adjustments && (
+            <span className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">
+              {comment.applied_adjustments}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5 text-[11px]">
+          {(
+            [
+              ["slider", "滑杆对比"],
+              ["side_by_side", "左右并排"],
+              ...(afterVideoSrc ? [["video", "新重抽视频"]] : []),
+            ] as Array<[typeof viewMode, string]>
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setViewMode(id)}
+              className={`rounded-md border px-2 py-0.5 ${
+                viewMode === id
+                  ? "border-emerald-500/50 bg-emerald-500/15 font-semibold text-emerald-300"
+                  : "border-[var(--border-strong)] text-[var(--text-muted)] hover:text-white"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {viewMode === "slider" && (
+        <div className="space-y-2">
+          <div className="relative mx-auto aspect-square max-w-[380px] overflow-hidden rounded-xl border border-white/10 bg-black select-none">
+            {/* 底层：修改后 After */}
+            <img
+              src={afterSrc}
+              alt="修改后 After"
+              className="h-full w-full object-contain"
+            />
+            {/* 顶层裁切：修改前 Before */}
+            <div
+              className="absolute inset-0 overflow-hidden"
+              style={{ clipPath: `inset(0 ${100 - splitPct}% 0 0)` }}
+            >
+              <img
+                src={beforeSrc}
+                alt="修改前 Before"
+                className="h-full w-full object-contain"
+              />
+            </div>
+            {/* 翡翠绿分界滑线 */}
+            <div
+              className="pointer-events-none absolute inset-y-0 w-0.5 bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.9)]"
+              style={{ left: `${splitPct}%` }}
+            />
+            {/* 客户打点位置参考圈 */}
+            {comment.coord_x_norm !== null && comment.coord_y_norm !== null && (
+              <div
+                className="pointer-events-none absolute h-6 w-6 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-rose-400/90 bg-rose-500/20"
+                style={{
+                  left: `${comment.coord_x_norm * 100}%`,
+                  top: `${comment.coord_y_norm * 100}%`,
+                }}
+              />
+            )}
+            <span className="pointer-events-none absolute left-2.5 top-2.5 rounded bg-black/70 px-2 py-0.5 text-[10.5px] font-semibold text-white">
+              BEFORE · 原画面
+            </span>
+            <span className="pointer-events-none absolute right-2.5 top-2.5 rounded bg-emerald-500/85 px-2 py-0.5 text-[10.5px] font-semibold text-black">
+              AFTER · 精修后
+            </span>
+          </div>
+
+          <div className="mx-auto flex max-w-[380px] items-center gap-2 text-[11px] text-[var(--text-muted)]">
+            <span>原画面</span>
+            <input
+              type="range"
+              min={5}
+              max={95}
+              value={splitPct}
+              onChange={(e) => setSplitPct(Number(e.target.value))}
+              className="w-full accent-emerald-400"
+            />
+            <span className="text-emerald-300">精修后</span>
+          </div>
+        </div>
+      )}
+
+      {viewMode === "side_by_side" && (
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <div className="text-[11px] font-medium text-[var(--text-muted)]">BEFORE · 修改前原画面</div>
+            <img
+              src={beforeSrc}
+              alt="Before"
+              className="aspect-square w-full rounded-lg border border-white/10 bg-black object-contain"
+            />
+          </div>
+          <div className="space-y-1">
+            <div className="text-[11px] font-medium text-emerald-300">AFTER · 定向精修后（主体完整保留）</div>
+            <img
+              src={afterSrc}
+              alt="After"
+              className="aspect-square w-full rounded-lg border border-emerald-500/40 bg-black object-contain"
+            />
+          </div>
+        </div>
+      )}
+
+      {viewMode === "video" && afterVideoSrc && (
+        <div className="space-y-1.5">
+          <div className="text-[11px] text-emerald-300">
+            最新重抽 9:16 完整主体视频（已修复方图裁切，杯子与机身 100% 完整保留）
+          </div>
+          <video
+            src={afterVideoSrc}
+            controls
+            playsInline
+            className="mx-auto max-h-[360px] rounded-lg border border-emerald-500/35 bg-black"
+          />
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-2.5">
+        <span className="text-[11.5px] text-[var(--text-muted)]">
+          确认杯子等核心主体完整且反光/影调满意后，一键采纳即定稿并同步客户审片页转绿。
+        </span>
+        {comment.rework_applied ? (
+          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-[11.5px] font-semibold text-emerald-300">
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            已采纳定稿并同步客户
+          </span>
+        ) : (
+          <button
+            type="button"
+            disabled={applying}
+            onClick={onApply}
+            className="btn-mercury inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-semibold disabled:opacity-60"
+          >
+            {applying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+            采纳此精修定稿并标记已解决
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 interface ClientReviewPortalPanelProps {
   project: ProjectItem;
@@ -44,6 +219,7 @@ export function ClientReviewPortalPanel({
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [reworkingCommentId, setReworkingCommentId] = useState<string | null>(null);
+  const [applyingCommentId, setApplyingCommentId] = useState<string | null>(null);
 
   const [clientName, setClientName] = useState("极光咖啡品牌部 · 王总监");
   const [milestone, setMilestone] = useState<ReviewMilestone>("rough_cut");
@@ -131,6 +307,19 @@ export function ClientReviewPortalPanel({
       onNotify(err instanceof ApiClientError ? err.message : "派发单镜局部重抽失败", "error");
     } finally {
       setReworkingCommentId(null);
+    }
+  }
+
+  async function handleApplyRework(commentId: string) {
+    setApplyingCommentId(commentId);
+    try {
+      await api.applyCommentRework(project.id, commentId);
+      onNotify("已采纳此精修效果定稿，并同步将外部客户审片页更新为「已处理」！", "ok");
+      await loadOverview();
+    } catch (err) {
+      onNotify(err instanceof ApiClientError ? err.message : "采纳精修失败", "error");
+    } finally {
+      setApplyingCommentId(null);
     }
   }
 
@@ -389,74 +578,85 @@ export function ClientReviewPortalPanel({
             {overview.comments.map((c) => (
               <div
                 key={c.id}
-                className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[#0c0d11] p-3.5"
+                className="rounded-xl border border-[var(--border-subtle)] bg-[#0c0d11] p-3.5"
               >
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
-                    <span className="rounded bg-[#F2C94C]/15 px-2 py-0.5 font-mono font-semibold text-[#F2C94C]">
-                      {c.timecode_str}
-                    </span>
-                    {c.shot_index !== null && (
-                      <span className="rounded border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 font-mono font-semibold text-emerald-300">
-                        精准定位 Shot #{c.shot_index}
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+                      <span className="rounded bg-[#F2C94C]/15 px-2 py-0.5 font-mono font-semibold text-[#F2C94C]">
+                        {c.timecode_str}
                       </span>
-                    )}
-                    {c.shot_label && (
-                      <span className="text-[var(--text-secondary)]">{c.shot_label}</span>
-                    )}
-                    {c.coord_x_norm !== null && c.coord_y_norm !== null && (
-                      <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                        Pin ({(c.coord_x_norm * 100).toFixed(1)}%, {(c.coord_y_norm * 100).toFixed(1)}%)
-                      </span>
-                    )}
-                    <span className="text-[var(--text-muted)]">· {c.author_name}</span>
-                    {c.rework_job_id && (
-                      <span className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10.5px] text-emerald-300">
-                        已派发返工 Job {c.rework_job_id.slice(0, 8)}
-                      </span>
-                    )}
+                      {c.shot_index !== null && (
+                        <span className="rounded border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 font-mono font-semibold text-emerald-300">
+                          精准定位 Shot #{c.shot_index}
+                        </span>
+                      )}
+                      {c.shot_label && (
+                        <span className="text-[var(--text-secondary)]">{c.shot_label}</span>
+                      )}
+                      {c.coord_x_norm !== null && c.coord_y_norm !== null && (
+                        <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                          Pin ({(c.coord_x_norm * 100).toFixed(1)}%, {(c.coord_y_norm * 100).toFixed(1)}%)
+                        </span>
+                      )}
+                      <span className="text-[var(--text-muted)]">· {c.author_name}</span>
+                      {c.rework_job_id && (
+                        <span className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10.5px] text-emerald-300">
+                          已派发返工 Job {c.rework_job_id.slice(0, 8)}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[13.5px] text-[var(--text-primary)]">{c.comment_text}</p>
                   </div>
-                  <p className="text-[13.5px] text-[var(--text-primary)]">{c.comment_text}</p>
-                </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {!c.resolved && c.shot_id && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {c.shot_id && (
+                      <button
+                        type="button"
+                        disabled={reworkingCommentId === c.id}
+                        onClick={() => void handleReworkShotFromComment(c.id)}
+                        className="btn-mercury inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-semibold disabled:opacity-60"
+                      >
+                        {reworkingCommentId === c.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                        {c.after_preview_url
+                          ? `重新精修对比 Shot #${c.shot_index || ""}`
+                          : `带此批注一键局部重抽 ${c.shot_index ? `Shot #${c.shot_index}` : "本镜"}`}
+                      </button>
+                    )}
                     <button
                       type="button"
-                      disabled={reworkingCommentId === c.id}
-                      onClick={() => void handleReworkShotFromComment(c.id)}
-                      className="btn-mercury inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-semibold disabled:opacity-60"
+                      onClick={() => void handleToggleComment(c.id, !c.resolved)}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-[11.5px] font-medium ${
+                        c.resolved
+                          ? "border-emerald-500/40 bg-emerald-500/12 text-emerald-300"
+                          : "border-[var(--border-strong)] bg-white/[0.03] text-[var(--text-secondary)] hover:text-white"
+                      }`}
                     >
-                      {reworkingCommentId === c.id ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      {c.resolved ? (
+                        <>
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          已解决
+                        </>
                       ) : (
-                        <Sparkles className="h-3.5 w-3.5" />
+                        <>
+                          <ShieldAlert className="h-3.5 w-3.5 text-amber-300" />
+                          标记已解决
+                        </>
                       )}
-                      带此批注一键局部重抽 {c.shot_index ? `Shot #${c.shot_index}` : "本镜"}
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void handleToggleComment(c.id, !c.resolved)}
-                    className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-[11.5px] font-medium ${
-                      c.resolved
-                        ? "border-emerald-500/40 bg-emerald-500/12 text-emerald-300"
-                        : "border-[var(--border-strong)] bg-white/[0.03] text-[var(--text-secondary)] hover:text-white"
-                    }`}
-                  >
-                    {c.resolved ? (
-                      <>
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        已解决
-                      </>
-                    ) : (
-                      <>
-                        <ShieldAlert className="h-3.5 w-3.5 text-amber-300" />
-                        标记已解决
-                      </>
-                    )}
-                  </button>
+                  </div>
                 </div>
+
+                {/* Before / After 修改前后交互式对比抽屉 */}
+                <BeforeAfterCompareDrawer
+                  comment={c}
+                  applying={applyingCommentId === c.id}
+                  onApply={() => void handleApplyRework(c.id)}
+                />
               </div>
             ))}
           </div>

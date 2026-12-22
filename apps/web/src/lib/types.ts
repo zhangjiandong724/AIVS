@@ -1596,6 +1596,11 @@ export interface ReviewCommentItem {
   resolved: boolean;
   rework_job_id?: string | null;
   rework_dispatched_at?: string | null;
+  before_preview_url?: string | null;
+  after_preview_url?: string | null;
+  after_video_url?: string | null;
+  applied_adjustments?: string | null;
+  rework_applied?: boolean;
   created_at: string;
 }
 
@@ -1609,6 +1614,11 @@ export interface CommentShotReworkResponse {
   take_count: number;
   estimated_cost_cny: number;
   patched_prompt: string;
+  before_media_id?: string | null;
+  before_preview_url?: string | null;
+  after_keyframe_media_id?: string | null;
+  after_preview_url?: string | null;
+  applied_adjustments?: string;
   message: string;
 }
 
