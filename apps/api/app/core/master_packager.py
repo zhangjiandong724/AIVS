@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.animatic_renderer import SAFE_ZONE_CATALOG
+from app.core.commercial_os import AigcCompliancePolicy, load_aigc_policy
 from app.core.compliance import evaluate_compliance_gate
 from app.core.config import Settings
 from app.core.database import DatabaseManager
@@ -155,6 +156,9 @@ class RenderedMasterArtifact(BaseModel):
     lufs_within_spec: bool = False
     true_peak_within_spec: bool = False
     watermark_burned: bool = False
+    aigc_explicit_badge_burned: bool = False
+    aigc_implicit_metadata_verified: bool = False
+    aigc_metadata_tag_excerpt: str | None = None
     sync_verified: bool = True
     av_sync_delta_ms: int = 0
     has_b_frames: int = 0
@@ -174,6 +178,8 @@ class MasterRenderBatchRecord(BaseModel):
     brand_tagline: str
     audio_source: str  # three_track_master_14lufs | a1_dialogue_fallback
     watermark_burned: bool
+    aigc_explicit_badge_burned: bool = False
+    aigc_implicit_metadata_verified: bool = False
     all_qc_passed: bool
     total_elapsed_ms: int
     rendered_at: str = Field(default_factory=utc_now_iso)
@@ -190,6 +196,7 @@ class MasterPackagingOverviewResponse(BaseModel):
     sync_audio_media_id: str | None = None
     watermark_enforced: bool
     blocked_license_count: int
+    aigc_policy: AigcCompliancePolicy | None = None
     h264_nvenc_available: bool
     hevc_nvenc_available: bool
     gpu_name: str
@@ -293,15 +300,20 @@ def build_shot_packaging_overlay(
     project_title: str,
     brand_tagline: str,
     watermark_enforced: bool,
+    aigc_badge_text: str | None = None,
+    aigc_end_disclosure_text: str | None = None,
 ) -> Image.Image | None:
     """
     以 Pillow 高精抗锯齿渲染透明 RGBA 商业包装图层：
     - V2 卖点悬浮卡 / 尾版 Packshot；
     - V3 严格落入平台安全区（SAFE_ZONE_CATALOG）的广播字幕条；
-    - 物理级版权未核验斜向水印（watermark_enforced=True 时强制烧录不可跳过）。
+    - 物理级版权未核验斜向水印（watermark_enforced=True 时强制烧录不可跳过）；
+    - AIGC 显式合规角标与片尾声明（按项目 AIGC 合规配置动态烧录）。
     """
     need_anything = (
         watermark_enforced
+        or bool(aigc_badge_text and aigc_badge_text.strip())
+        or (is_packshot and bool(aigc_end_disclosure_text and aigc_end_disclosure_text.strip()))
         or (template.show_subtitles and bool(subtitle_text and subtitle_text.strip()))
         or (template.show_callout_cards and bool(callout_title))
         or (template.show_packshot and is_packshot)
@@ -437,7 +449,53 @@ def build_shot_packaging_overlay(
                 draw.text((tx, cur_y), ln, font=sub_font, fill=(*template.text_rgb, 255))
                 cur_y += lh + line_gap
 
-    # 4. 物理级版权未核验全屏斜向水印（watermark_enforced=True 时不可去除）
+    # 4. AIGC 显式合规角标与尾版声明（严格遵守平台安全区，克制暗黑流金玻璃胶囊样式）
+    if aigc_badge_text and aigc_badge_text.strip():
+        badge_str = aigc_badge_text.strip()[:32]
+        badge_font = _load_cjk_font(max(18, int(short_edge * 0.020)), bold=False)
+        bb = draw.textbbox((0, 0), badge_str, font=badge_font)
+        bw = bb[2] - bb[0]
+        bh = bb[3] - bb[1]
+        pad_x = max(14, int(short_edge * 0.018))
+        pad_y = max(8, int(short_edge * 0.010))
+        pill_w = bw + pad_x * 2
+        pill_h = bh + pad_y * 2
+        right_margin = int(width * (0.045 if is_portrait else 0.035))
+        top_y = int(height * (safe_zone.top_blocked_end + 0.02 if is_portrait else 0.038))
+        bx1 = width - right_margin
+        bx0 = max(16, bx1 - pill_w)
+        draw.rounded_rectangle(
+            [bx0, top_y, bx1, top_y + pill_h],
+            radius=pill_h // 2,
+            fill=(10, 11, 15, 185),
+            outline=(242, 201, 76, 175),
+            width=1,
+        )
+        draw.text(
+            (bx0 + pad_x, top_y + pad_y - 1),
+            badge_str,
+            font=badge_font,
+            fill=(242, 201, 76, 235),
+        )
+
+    if is_packshot and aigc_end_disclosure_text and aigc_end_disclosure_text.strip():
+        disc_str = aigc_end_disclosure_text.strip()[:48]
+        disc_font = _load_cjk_font(max(17, int(short_edge * 0.019)), bold=False)
+        dbb = draw.textbbox((0, 0), disc_str, font=disc_font)
+        dw = dbb[2] - dbb[0]
+        dh = dbb[3] - dbb[1]
+        dy = int(height * (0.64 if is_portrait else 0.68))
+        dx = (width - dw) // 2
+        draw.rounded_rectangle(
+            [dx - 16, dy - 8, dx + dw + 16, dy + dh + 8],
+            radius=10,
+            fill=(10, 11, 15, 172),
+            outline=(148, 163, 184, 120),
+            width=1,
+        )
+        draw.text((dx, dy), disc_str, font=disc_font, fill=(226, 232, 240, 230))
+
+    # 5. 物理级版权未核验全屏斜向水印（watermark_enforced=True 时不可去除）
     if watermark_enforced:
         wm_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
         wm_draw = ImageDraw.Draw(wm_layer)
@@ -660,6 +718,35 @@ def _render_video_shot_segment(
         raise RuntimeError(f"视频母版镜头重构失败：{(proc.stderr or '')[:300]}")
 
 
+def verify_mp4_aigc_metadata(ffprobe_bin: str, mp4_path: Path) -> tuple[bool, str | None]:
+    """核验 MP4 容器 format_tags 是否真实写入 AIGC 隐式元数据标识（CN-AIGC-2025-LABEL）。"""
+    try:
+        out = subprocess.check_output(
+            [
+                ffprobe_bin,
+                "-v",
+                "error",
+                "-show_entries",
+                "format_tags",
+                "-print_format",
+                "json",
+                str(mp4_path),
+            ],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+        )
+        tags = (json.loads(out).get("format") or {}).get("tags") or {}
+        lowered = {str(k).lower(): str(v) for k, v in tags.items()}
+        comment_val = lowered.get("comment") or lowered.get("description") or ""
+        if "AIGC_CONTENT_DISCLOSURE" in comment_val:
+            return True, comment_val[:220]
+        return False, None
+    except Exception:
+        return False, None
+
+
 def verify_mp4_timeline_sync(ffprobe_bin: str, mp4_path: Path, target_fps: float = 30.0) -> dict[str, Any]:
     """
     强制物理级 MP4 时间戳与音画同步自检门禁（永绝进度条不同步/拖动回弹/B-frame 拼接错位）：
@@ -872,6 +959,7 @@ def build_master_packaging_overview(
         sync_audio_media_id=sync_audio_media_id,
         watermark_enforced=gate.watermark_enforced,
         blocked_license_count=len(gate.blocked_items),
+        aigc_policy=load_aigc_policy(settings, project.id),
         h264_nvenc_available=caps.h264_nvenc_available,
         hevc_nvenc_available=caps.hevc_nvenc_available,
         gpu_name=caps.gpu_name,
@@ -979,6 +1067,17 @@ def run_master_packaging_render_pipeline(
         target_platform = project.target_platform
 
     template = PACKAGING_TEMPLATES.get(template_id, PACKAGING_TEMPLATES["obsidian_gold_luxury"])
+    aigc_policy = load_aigc_policy(settings, project_id)
+    aigc_badge_txt = (
+        (aigc_policy.badge_text.strip() or "AI 辅助生成 · AIGC")
+        if aigc_policy.explicit_badge_enabled
+        else None
+    )
+    aigc_end_txt = (
+        f"本片由 {aigc_policy.provider_label} 辅助生成 · AIGC 合规标识"
+        if aigc_policy.end_card_disclosure_enabled
+        else None
+    )
     caps = probe_upscale_4080_capabilities(settings, vram_arbiter)
     render_fps = max(24, min(30, int(fps)))
     enc_name, enc_args = _pick_encoder_args(codec, caps.h264_nvenc_available, caps.hevc_nvenc_available, render_fps)
@@ -1059,6 +1158,8 @@ def run_master_packaging_render_pipeline(
                         project_title=project_title,
                         brand_tagline=brand_tagline,
                         watermark_enforced=watermark_enforced,
+                        aigc_badge_text=aigc_badge_txt,
+                        aigc_end_disclosure_text=aigc_end_txt,
                     )
 
                     src_path = Path(clip.media_path) if (clip.media_path and Path(clip.media_path).is_file()) else None
@@ -1160,6 +1261,29 @@ def run_master_packaging_render_pipeline(
                         *enc_args,
                         "-an",
                     ]
+                if aigc_policy.implicit_metadata_enabled:
+                    aigc_meta_payload = json.dumps(
+                        {
+                            "standard": "CN-AIGC-2025-LABEL",
+                            "label": "AIGC_GENERATED",
+                            "provider": aigc_policy.provider_label,
+                            "project_id": project_id,
+                            "batch_id": batch_id,
+                            "aspect_ratio": aspect,
+                            "explicit_badge": aigc_policy.explicit_badge_enabled,
+                            "generated_at": utc_now_iso(),
+                        },
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    )
+                    mux_cmd += [
+                        "-metadata",
+                        f"comment=AIGC_CONTENT_DISCLOSURE:{aigc_meta_payload}",
+                        "-metadata",
+                        f"artist={aigc_policy.provider_label}",
+                        "-metadata",
+                        f"description=AIGC_CONTENT_DISCLOSURE | {aigc_policy.badge_text}",
+                    ]
                 mux_cmd += [
                     "-r",
                     str(render_fps),
@@ -1187,6 +1311,10 @@ def run_master_packaging_render_pipeline(
             probe = probe_media_file(out_mp4, "video", settings)
             black_cnt = detect_black_frames(ffmpeg_bin, out_mp4)
             ffprobe_bin = find_media_binary("ffprobe", settings.ffprobe_bin)
+            aigc_meta_verified = False
+            aigc_meta_excerpt: str | None = None
+            if aigc_policy.implicit_metadata_enabled and ffprobe_bin:
+                aigc_meta_verified, aigc_meta_excerpt = verify_mp4_aigc_metadata(ffprobe_bin, out_mp4)
             sync_info = (
                 verify_mp4_timeline_sync(ffprobe_bin, out_mp4, target_fps=float(render_fps))
                 if ffprobe_bin
@@ -1256,6 +1384,9 @@ def run_master_packaging_render_pipeline(
                             "integrated_lufs": lufs_val,
                             "true_peak_dbtp": tp_val,
                             "watermark_burned": watermark_enforced,
+                            "aigc_explicit_badge_burned": bool(aigc_badge_txt),
+                            "aigc_implicit_metadata_verified": aigc_meta_verified,
+                            "aigc_metadata_tag_excerpt": aigc_meta_excerpt,
                             "qc_passed": qc_passed,
                             "job_id": job_id,
                         },
@@ -1287,6 +1418,9 @@ def run_master_packaging_render_pipeline(
                     lufs_within_spec=lufs_ok,
                     true_peak_within_spec=tp_ok,
                     watermark_burned=watermark_enforced,
+                    aigc_explicit_badge_burned=bool(aigc_badge_txt),
+                    aigc_implicit_metadata_verified=aigc_meta_verified,
+                    aigc_metadata_tag_excerpt=aigc_meta_excerpt,
                     sync_verified=bool(sync_info["sync_verified"]),
                     av_sync_delta_ms=int(sync_info["av_sync_delta_ms"]),
                     has_b_frames=int(sync_info["has_b_frames"]),
@@ -1310,6 +1444,10 @@ def run_master_packaging_render_pipeline(
         brand_tagline=brand_tagline,
         audio_source=audio_source,
         watermark_burned=watermark_enforced,
+        aigc_explicit_badge_burned=bool(aigc_badge_txt),
+        aigc_implicit_metadata_verified=all(a.aigc_implicit_metadata_verified for a in artifacts)
+        if aigc_policy.implicit_metadata_enabled
+        else False,
         all_qc_passed=all(a.qc_passed for a in artifacts),
         total_elapsed_ms=total_elapsed_ms,
         rendered_at=utc_now_iso(),

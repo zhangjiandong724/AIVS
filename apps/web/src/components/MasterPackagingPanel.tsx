@@ -369,6 +369,28 @@ export function MasterPackagingPanel({
     }
   };
 
+  const handleToggleAigc = async (
+    field: "explicit_badge_enabled" | "implicit_metadata_enabled",
+    value: boolean
+  ) => {
+    const cur = overview?.aigc_policy;
+    if (!cur) return;
+    try {
+      const updated = await api.updateAigcPolicy(project.id, {
+        explicit_badge_enabled: field === "explicit_badge_enabled" ? value : cur.explicit_badge_enabled,
+        badge_text: cur.badge_text,
+        end_card_disclosure_enabled: cur.end_card_disclosure_enabled,
+        implicit_metadata_enabled:
+          field === "implicit_metadata_enabled" ? value : cur.implicit_metadata_enabled,
+        provider_label: cur.provider_label,
+      });
+      setOverview((prev) => (prev ? { ...prev, aigc_policy: updated } : prev));
+      onNotify("已更新本项目 AIGC 显式角标与 MP4 容器隐式元数据合规配置", "ok");
+    } catch (err) {
+      onNotify(err instanceof ApiClientError ? err.message : "更新 AIGC 配置失败", "error");
+    }
+  };
+
   const handleOpenLocalPlayer = async (mediaId: string) => {
     try {
       const res = await api.openMasterLocalPlayer(project.id, mediaId);
@@ -581,16 +603,43 @@ export function MasterPackagingPanel({
               />
             </div>
 
-            <div className="sm:col-span-3 flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[#0c0d10] px-3 py-2 text-[12px]">
-              <label className="flex cursor-pointer items-center gap-2 text-[var(--text-secondary)]">
-                <input
-                  type="checkbox"
-                  checked={requireClean}
-                  onChange={(e) => setRequireClean(e.target.checked)}
-                  className="h-4 w-4 accent-[#F2C94C]"
-                />
-                强制商发干净无水印母版（若存在未核验版权素材则直接 409 拦截；取消勾选则允许带「PREVIEW - UNLICENSED」水印出预览片）
-              </label>
+            <div className="sm:col-span-3 space-y-2">
+              <div className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] bg-[#0c0d10] px-3 py-2 text-[12px]">
+                <label className="flex cursor-pointer items-center gap-2 text-[var(--text-secondary)]">
+                  <input
+                    type="checkbox"
+                    checked={requireClean}
+                    onChange={(e) => setRequireClean(e.target.checked)}
+                    className="h-4 w-4 accent-[#F2C94C]"
+                  />
+                  强制商发干净无水印母版（若存在未核验版权素材则直接 409 拦截；取消勾选则允许带「PREVIEW - UNLICENSED」水印出预览片）
+                </label>
+              </div>
+              {overview.aigc_policy && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 text-[12px]">
+                  <span className="font-medium text-emerald-300">AIGC 内容合规标识（可切换）</span>
+                  <div className="flex flex-wrap items-center gap-4 text-[var(--text-secondary)]">
+                    <label className="flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={overview.aigc_policy.explicit_badge_enabled}
+                        onChange={(e) => void handleToggleAigc("explicit_badge_enabled", e.target.checked)}
+                        className="h-3.5 w-3.5 accent-[#10B981]"
+                      />
+                      显式角标（{overview.aigc_policy.badge_text}）
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={overview.aigc_policy.implicit_metadata_enabled}
+                        onChange={(e) => void handleToggleAigc("implicit_metadata_enabled", e.target.checked)}
+                        className="h-3.5 w-3.5 accent-[#10B981]"
+                      />
+                      MP4 容器隐式元数据（CN-AIGC-2025-LABEL）
+                    </label>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -902,6 +951,31 @@ export function MasterPackagingPanel({
                       {activeArtifact.sync_verified !== false
                         ? `100% 同步 PASS · ${activeArtifact.has_b_frames ?? 0} B-frame · ${activeArtifact.pts_anomalies ?? 0} PTS 跳变 · 音画差 ${activeArtifact.av_sync_delta_ms ?? 0}ms`
                         : "存在时间戳漂移"}
+                    </div>
+                  </div>
+                  <div className="col-span-2 rounded-lg bg-black/45 p-2.5">
+                    <div className="text-[11px] text-[var(--text-muted)]">AIGC 显式角标 & 容器隐式元数据合规</div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11.5px] font-medium">
+                      <span
+                        className={
+                          activeArtifact.aigc_explicit_badge_burned ? "text-emerald-300" : "text-[var(--text-muted)]"
+                        }
+                      >
+                        显式角标：{activeArtifact.aigc_explicit_badge_burned ? "已烧录安全区" : "未启用"}
+                      </span>
+                      <span className="text-[var(--text-muted)]">·</span>
+                      <span
+                        className={
+                          activeArtifact.aigc_implicit_metadata_verified
+                            ? "text-emerald-300"
+                            : "text-[var(--text-muted)]"
+                        }
+                      >
+                        MP4 隐式标识：
+                        {activeArtifact.aigc_implicit_metadata_verified
+                          ? "FFprobe format_tags 已核验"
+                          : "未写入"}
+                      </span>
                     </div>
                   </div>
                 </div>

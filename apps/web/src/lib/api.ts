@@ -1,8 +1,10 @@
 import type {
   AdapterType,
+  AigcCompliancePolicyItem,
   AnimaticOverviewResponse,
   AnimaticRenderRecord,
   ComfyTemplatesResponse,
+  CommercialDashboardResponse,
   GPUStudioStatusResponse,
   VideoFactoryOverviewResponse,
   VideoTier,
@@ -32,6 +34,7 @@ import type {
   PlanVersionItem,
   ProjectBlueprintOverviewResponse,
   ProjectItem,
+  ProjectReconciliationDetailResponse,
   ProjectReviewOverviewResponse,
   ProjectStage,
   PublicReviewPortalPayload,
@@ -1009,5 +1012,27 @@ export const api = {
     request<MilestoneLockCertificateItem>(`/api/v1/review-portal/${token}/approve-lock`, {
       method: "POST",
       body: JSON.stringify(body || {}),
+    }),
+
+  // Phase 5 Step 5.3: Commercial OS Dashboard, ¥0.00 Cost Ledger Reconciliation & AIGC Compliance
+  getCommercialDashboard: () =>
+    request<CommercialDashboardResponse>("/api/v1/commercial/dashboard"),
+  getProjectReconcile: (projectId: string) =>
+    request<ProjectReconciliationDetailResponse>(`/api/v1/commercial/projects/${projectId}/reconcile`),
+  getAigcPolicy: (projectId: string) =>
+    request<AigcCompliancePolicyItem>(`/api/v1/commercial/projects/${projectId}/aigc-compliance`),
+  updateAigcPolicy: (
+    projectId: string,
+    body: {
+      explicit_badge_enabled: boolean;
+      badge_text?: string;
+      end_card_disclosure_enabled: boolean;
+      implicit_metadata_enabled: boolean;
+      provider_label?: string;
+    }
+  ) =>
+    request<AigcCompliancePolicyItem>(`/api/v1/commercial/projects/${projectId}/aigc-compliance`, {
+      method: "PUT",
+      body: JSON.stringify(body),
     }),
 };

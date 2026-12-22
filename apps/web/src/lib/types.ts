@@ -1192,6 +1192,9 @@ export interface RenderedMasterArtifactItem {
   lufs_within_spec: boolean;
   true_peak_within_spec: boolean;
   watermark_burned: boolean;
+  aigc_explicit_badge_burned?: boolean;
+  aigc_implicit_metadata_verified?: boolean;
+  aigc_metadata_tag_excerpt?: string | null;
   sync_verified?: boolean;
   av_sync_delta_ms?: number;
   has_b_frames?: number;
@@ -1211,6 +1214,8 @@ export interface MasterRenderBatchItem {
   brand_tagline: string;
   audio_source: string;
   watermark_burned: boolean;
+  aigc_explicit_badge_burned?: boolean;
+  aigc_implicit_metadata_verified?: boolean;
   all_qc_passed: boolean;
   total_elapsed_ms: number;
   rendered_at: string;
@@ -1227,6 +1232,7 @@ export interface MasterPackagingOverviewResponse {
   sync_audio_media_id?: string | null;
   watermark_enforced: boolean;
   blocked_license_count: number;
+  aigc_policy?: AigcCompliancePolicyItem | null;
   h264_nvenc_available: boolean;
   hevc_nvenc_available: boolean;
   gpu_name: string;
@@ -1705,4 +1711,86 @@ export interface RevisionSubmitResponse {
   over_limit_alert: boolean;
   alert_message: string;
   change_order: ChangeOrderItem | null;
+}
+
+export interface AigcCompliancePolicyItem {
+  project_id: string;
+  explicit_badge_enabled: boolean;
+  badge_text: string;
+  end_card_disclosure_enabled: boolean;
+  implicit_metadata_enabled: boolean;
+  provider_label: string;
+  updated_at: string;
+}
+
+export interface CostLedgerLineItem {
+  id: string;
+  stage: string;
+  adapter_type: string;
+  provider: string;
+  model_name: string;
+  usage_units: number;
+  unit_name: string;
+  amount_cny: number;
+  is_retry: boolean;
+  created_at: string;
+}
+
+export interface ProjectCommercialMetricsItem {
+  project_id: string;
+  project_title: string;
+  blueprint_type: BlueprintType;
+  stage: ProjectStage;
+  order_id: string | null;
+  client_name: string | null;
+  order_status: OrderStatus | null;
+  quote_cny: number;
+  deposit_cny: number;
+  balance_due_cny: number;
+  change_order_cny: number;
+  spent_cny: number;
+  ledger_entry_count: number;
+  ledger_sum_cny: number;
+  reconciliation_diff_cny: number;
+  reconciled_zero_error: boolean;
+  total_takes_count: number;
+  wasted_takes_count: number;
+  total_video_take_cost_cny: number;
+  wasted_take_cny: number;
+  wasted_take_rate_pct: number;
+  gross_profit_cny: number;
+  gross_margin_pct: number;
+  compute_cost_ratio_pct: number;
+  cost_by_adapter: Record<string, number>;
+  watermark_enforced: boolean;
+  blocked_license_count: number;
+  aigc_policy: AigcCompliancePolicyItem;
+}
+
+export interface ProjectReconciliationDetailResponse {
+  metrics: ProjectCommercialMetricsItem;
+  ledger_items: CostLedgerLineItem[];
+}
+
+export interface CommercialDashboardResponse {
+  generated_at: string;
+  total_projects: number;
+  total_orders: number;
+  total_quote_cny: number;
+  total_deposit_cny: number;
+  total_balance_due_cny: number;
+  total_change_order_cny: number;
+  total_spent_cny: number;
+  total_ledger_sum_cny: number;
+  global_reconciliation_diff_cny: number;
+  global_reconciled_zero_error: boolean;
+  total_wasted_take_cny: number;
+  global_wasted_take_rate_pct: number;
+  total_gross_profit_cny: number;
+  global_gross_margin_pct: number;
+  cost_by_adapter: Record<string, number>;
+  clean_copyright_projects: number;
+  watermarked_projects: number;
+  aigc_enabled_projects: number;
+  projects: ProjectCommercialMetricsItem[];
 }
