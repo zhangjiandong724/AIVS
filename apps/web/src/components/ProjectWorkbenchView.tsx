@@ -66,6 +66,7 @@ import { MasterPackagingPanel } from "./MasterPackagingPanel";
 import { DualExportPanel } from "./DualExportPanel";
 import { DualLayerQcPanel } from "./DualLayerQcPanel";
 import { BlueprintDagStudioPanel } from "./BlueprintDagStudioPanel";
+import { ClientReviewPortalPanel } from "./ClientReviewPortalPanel";
 
 interface ProjectWorkbenchViewProps {
   project: ProjectItem;
@@ -1373,18 +1374,26 @@ export function ProjectWorkbenchView({
                   />
                 )}
 
-                {/* Phase 5 标准化预留接口面板（外部客户帧级审片门户 5.2） */}
+                {/* STEP 06 外部轻量 Frame.io 客户帧级审片门户（Phase 5 Step 5.2） */}
+                {activeStepId === "step6" && activeSubId === "review" && (
+                  <ClientReviewPortalPanel
+                    project={project}
+                    onJumpToVideoFactory={() => {
+                      setActiveStepId("step5");
+                      setActiveSubId("takes");
+                    }}
+                    onNotify={onNotify}
+                  />
+                )}
+
+                {/* 兜底标准化接口位 */}
                 {!(
                   activeStepId === "step1" ||
                   activeStepId === "step2" ||
                   activeStepId === "step3" ||
                   activeStepId === "step4" ||
                   activeStepId === "step5" ||
-                  (activeStepId === "step6" &&
-                    (activeSubId === "timeline" ||
-                      activeSubId === "masters" ||
-                      activeSubId === "export" ||
-                      activeSubId === "qc"))
+                  activeStepId === "step6"
                 ) && (
                   <div className="max-w-3xl space-y-5">
                     <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5">

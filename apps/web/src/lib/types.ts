@@ -1558,3 +1558,126 @@ export interface ProjectBlueprintOverviewResponse {
     latest_run: ShortDramaEpisodeRunItem | null;
   }>;
 }
+
+export type ReviewMilestone = "animatic" | "rough_cut" | "final_cut";
+
+export interface ReviewSessionItem {
+  token: string;
+  project_id: string;
+  project_title: string;
+  client_name: string;
+  milestone: ReviewMilestone;
+  media_id: string;
+  sync_audio_media_id: string | null;
+  stream_url: string;
+  watermarked_media_id: string | null;
+  watermark_text: string;
+  physical_watermark_burned: boolean;
+  portal_path: string;
+  expires_at: string;
+  revoked: boolean;
+  allow_download: boolean;
+  created_at: string;
+}
+
+export interface ReviewCommentItem {
+  id: string;
+  project_id: string;
+  shot_id: string | null;
+  shot_index: number | null;
+  shot_label: string | null;
+  milestone: ReviewMilestone;
+  timestamp_ms: number;
+  timecode_str: string;
+  coord_x_norm: number | null;
+  coord_y_norm: number | null;
+  author_name: string;
+  comment_text: string;
+  resolved: boolean;
+  created_at: string;
+}
+
+export interface MilestoneLockCertificateItem {
+  certificate_id: string;
+  project_id: string;
+  token: string;
+  milestone: ReviewMilestone;
+  media_id: string;
+  approved_by: string;
+  approval_note: string;
+  comment_count_at_lock: number;
+  sha256_digest: string;
+  locked_at: string;
+}
+
+export interface ChangeOrderItem {
+  change_order_id: string;
+  project_id: string;
+  client_name: string;
+  round_no: number;
+  max_free_revisions: number;
+  extra_round_index: number;
+  suggested_fee_cny: number;
+  reason: string;
+  related_comment_ids: string[];
+  status: "pending_client_approval" | "approved" | "waived" | "paid";
+  created_at: string;
+}
+
+export interface ProjectReviewOverviewResponse {
+  project_id: string;
+  project_title: string;
+  max_free_revisions: number;
+  revision_count: number;
+  remaining_free_revisions: number;
+  over_revision_limit: boolean;
+  sessions: ReviewSessionItem[];
+  comments: ReviewCommentItem[];
+  certificates: MilestoneLockCertificateItem[];
+  change_orders: ChangeOrderItem[];
+}
+
+export interface PublicReviewPortalPayload {
+  token: string;
+  project_id: string;
+  project_title: string;
+  client_name: string;
+  milestone: ReviewMilestone;
+  watermark_text: string;
+  physical_watermark_burned: boolean;
+  media_id: string;
+  sync_audio_media_id: string | null;
+  stream_url: string;
+  duration_ms: number;
+  width: number;
+  height: number;
+  fps: number;
+  expires_at: string;
+  max_free_revisions: number;
+  revision_count: number;
+  remaining_free_revisions: number;
+  over_revision_limit: boolean;
+  milestone_locked: boolean;
+  lock_certificate: MilestoneLockCertificateItem | null;
+  comments: ReviewCommentItem[];
+  change_orders: ChangeOrderItem[];
+  shots_timeline: Array<{
+    shot_id: string | null;
+    shot_index: number;
+    start_ms: number;
+    end_ms: number;
+    duration_ms: number;
+    label: string;
+    narration: string;
+  }>;
+}
+
+export interface RevisionSubmitResponse {
+  project_id: string;
+  revision_count: number;
+  max_free_revisions: number;
+  remaining_free_revisions: number;
+  over_limit_alert: boolean;
+  alert_message: string;
+  change_order: ChangeOrderItem | null;
+}

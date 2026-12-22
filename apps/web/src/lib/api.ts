@@ -15,6 +15,7 @@ import type {
   BudgetCircuitBreakerReport,
   BudgetOverrideRecordItem,
   BudgetSnapshot,
+  ChangeOrderItem,
   ClientOrderItem,
   ComplianceGate,
   CostLedgerItem,
@@ -25,11 +26,14 @@ import type {
   LintPreviewResponse,
   MediaFileItem,
   MediaKind,
+  MilestoneLockCertificateItem,
   OrderStatus,
   PlanVersionItem,
   ProjectBlueprintOverviewResponse,
   ProjectItem,
+  ProjectReviewOverviewResponse,
   ProjectStage,
+  PublicReviewPortalPayload,
   ProviderEstimateResponse,
   ProviderPingResponse,
   ProviderSandboxProbeResponse,
@@ -64,6 +68,10 @@ import type {
   QCReworkActionType,
   QCReworkTaskItem,
   ReframeStrategy,
+  ReviewCommentItem,
+  ReviewMilestone,
+  ReviewSessionItem,
+  RevisionSubmitResponse,
   SfxPresetId,
   ShortDramaEpisodeRunItem,
   TalkingHeadRunItem,
@@ -921,6 +929,73 @@ export const api = {
     body?: { body_headline?: string; body_duration_ms?: number }
   ) =>
     request<ViralABMatrixRunItem>(`/api/v1/projects/${projectId}/blueprints/viral-ab/run`, {
+      method: "POST",
+      body: JSON.stringify(body || {}),
+    }),
+
+  // Phase 5 Step 5.2: Lightweight Frame.io External Client Review Portal
+  getProjectReviews: (projectId: string) =>
+    request<ProjectReviewOverviewResponse>(`/api/v1/projects/${projectId}/reviews`),
+  createReviewSession: (
+    projectId: string,
+    body: {
+      client_name: string;
+      milestone?: ReviewMilestone;
+      media_id?: string;
+      expires_hours?: number;
+      burn_physical_watermark?: boolean;
+    }
+  ) =>
+    request<ReviewSessionItem>(`/api/v1/projects/${projectId}/reviews/sessions`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  revokeReviewSession: (projectId: string, token: string) =>
+    request<ReviewSessionItem>(`/api/v1/projects/${projectId}/reviews/sessions/${token}/revoke`, {
+      method: "POST",
+    }),
+  toggleReviewCommentResolved: (projectId: string, commentId: string, resolved: boolean) =>
+    request<ReviewCommentItem>(`/api/v1/projects/${projectId}/reviews/comments/${commentId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ resolved }),
+    }),
+  updateChangeOrderStatus: (
+    projectId: string,
+    changeOrderId: string,
+    status: "pending_client_approval" | "approved" | "waived" | "paid"
+  ) =>
+    request<ChangeOrderItem>(
+      `/api/v1/projects/${projectId}/reviews/change-orders/${changeOrderId}/status`,
+      { method: "POST", body: JSON.stringify({ status }) }
+    ),
+
+  // Public External Review Portal Endpoints (Token Auth)
+  getPublicReviewPortal: (token: string) =>
+    request<PublicReviewPortalPayload>(`/api/v1/review-portal/${token}`),
+  submitPortalPinComment: (
+    token: string,
+    body: {
+      timestamp_ms: number;
+      coord_x_norm?: number | null;
+      coord_y_norm?: number | null;
+      author_name?: string;
+      comment_text: string;
+    }
+  ) =>
+    request<ReviewCommentItem>(`/api/v1/review-portal/${token}/comments`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  submitPortalRevisionRound: (token: string, reason: string) =>
+    request<RevisionSubmitResponse>(`/api/v1/review-portal/${token}/request-revision`, {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    }),
+  approvePortalMilestoneLock: (
+    token: string,
+    body?: { approved_by?: string; approval_note?: string }
+  ) =>
+    request<MilestoneLockCertificateItem>(`/api/v1/review-portal/${token}/approve-lock`, {
       method: "POST",
       body: JSON.stringify(body || {}),
     }),
