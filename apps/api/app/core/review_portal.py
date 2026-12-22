@@ -20,12 +20,15 @@ from app.core.blueprint_dags import (
     ViralABMatrixRecord,
     _load_bp_records,
 )
+from app.core.budget import BudgetReservationRegistry, assert_within_budget_cap
 from app.core.config import Settings
-from app.core.errors import ConflictError, DomainError, NotFoundError
+from app.core.errors import AnimaticNotLockedError, ConflictError, DomainError, NotFoundError
+from app.core.job_engine import JobEngine
 from app.core.master_packager import load_master_render_batches
 from app.core.media_probe import find_media_binary, probe_media_file
 from app.core.timeline_mixer import load_saved_timeline_ir
-from app.models.domain import ClientOrder, MediaFile, Project, ReviewComment, Shot, utc_now_iso
+from app.models.domain import ClientOrder, MediaFile, PlanVersion, Project, ReviewComment, Shot, utc_now_iso
+from app.providers.registry import ProviderRegistry
 
 ReviewMilestone = Literal["animatic", "rough_cut", "final_cut"]
 
@@ -76,7 +79,22 @@ class ReviewCommentRead(BaseModel):
     author_name: str
     comment_text: str
     resolved: bool
+    rework_job_id: str | None = None
+    rework_dispatched_at: str | None = None
     created_at: str
+
+
+class CommentShotReworkResponse(BaseModel):
+    comment_id: str
+    project_id: str
+    shot_id: str
+    shot_index: int
+    job_id: str
+    status: str
+    take_count: int
+    estimated_cost_cny: float
+    patched_prompt: str
+    message: str
 
 
 class MilestoneLockCertificate(BaseModel):
@@ -183,9 +201,10 @@ def _load_project_review_state(settings: Settings, project_id: str) -> dict[str,
             "sessions": raw.get("sessions", []),
             "certificates": raw.get("certificates", []),
             "change_orders": raw.get("change_orders", []),
+            "comment_reworks": raw.get("comment_reworks", {}),
         }
     except Exception:
-        return {"sessions": [], "certificates": [], "change_orders": []}
+        return {"sessions": [], "certificates": [], "change_orders": [], "comment_reworks": {}}
 
 
 def _save_project_review_state(settings: Settings, project_id: str, state: dict[str, Any]) -> None:
@@ -575,6 +594,8 @@ def _serialize_comments(
     rows = db.execute(stmt).scalars().all()
     windows = _get_project_shot_windows(db, settings=settings, project=project)
     win_by_shot_id = {w["shot_id"]: w for w in windows if w["shot_id"]}
+    state = _load_project_review_state(settings, project.id)
+    reworks_map: dict[str, Any] = state.get("comment_reworks") or {}
 
     out: list[ReviewCommentRead] = []
     for r in rows:
@@ -585,6 +606,7 @@ def _serialize_comments(
             _sid, shot_idx, shot_lbl = resolve_shot_for_timestamp(
                 db, settings=settings, project=project, timestamp_ms=r.timestamp_ms
             )
+        rw_info = reworks_map.get(r.id) if isinstance(reworks_map, dict) else None
         out.append(
             ReviewCommentRead(
                 id=r.id,
@@ -600,6 +622,8 @@ def _serialize_comments(
                 author_name=r.author_name,
                 comment_text=r.comment_text,
                 resolved=bool(r.resolved),
+                rework_job_id=rw_info.get("job_id") if isinstance(rw_info, dict) else None,
+                rework_dispatched_at=rw_info.get("dispatched_at") if isinstance(rw_info, dict) else None,
                 created_at=r.created_at,
             )
         )
@@ -890,6 +914,112 @@ def update_change_order_status(
     target["status"] = new_status
     _save_project_review_state(settings, project.id, state)
     return ChangeOrderRecord.model_validate(target)
+
+
+def dispatch_comment_shot_rework(
+    db: Session,
+    *,
+    settings: Settings,
+    job_engine: JobEngine,
+    provider_registry: ProviderRegistry,
+    reservations: BudgetReservationRegistry,
+    project_id: str,
+    comment_id: str,
+    take_count: int = 2,
+) -> CommentShotReworkResponse:
+    """
+    将外部客户帧级批注原话直接注入对应原子镜头的提示词，并派发单镜局部重抽返工任务：
+    - 严守 Animatic-First（409）与预算熔断器（402）双门禁；
+    - 仅重抽被批注命中的单个 Shot，其余合格镜头 100% 保留不重跑！
+    """
+    project = db.get(Project, project_id)
+    if not project:
+        raise NotFoundError("制片项目", project_id)
+    if not project.animatic_locked:
+        raise AnimaticNotLockedError(project.id, project.stage)
+
+    row = db.get(ReviewComment, comment_id)
+    if not row or row.project_id != project.id:
+        raise NotFoundError("审片批注", comment_id)
+
+    shot_id = row.shot_id
+    if not shot_id:
+        shot_id, _idx, _lbl = resolve_shot_for_timestamp(
+            db, settings=settings, project=project, timestamp_ms=row.timestamp_ms
+        )
+    if not shot_id:
+        raise ConflictError("该条批注未关联到具体原子镜头，请先在项目内完成分镜锁定。")
+
+    shot = db.get(Shot, shot_id)
+    if not shot:
+        raise NotFoundError("原子镜头", shot_id)
+    pv = db.get(PlanVersion, shot.plan_version_id)
+    if not pv or pv.project_id != project.id:
+        raise NotFoundError("原子镜头", shot_id)
+
+    safe_takes = max(1, min(4, int(take_count)))
+    vid_adapter = provider_registry.get_video()
+    dur_s = max(1.5, min(10.0, shot.duration_ms / 1000.0))
+    est_total = round(float(vid_adapter.estimate_cost_cny(duration_s=dur_s, tier="draft_720p")) * safe_takes, 4)
+    if est_total > 0:
+        assert_within_budget_cap(db, project, est_total, reservation_registry=reservations)
+
+    tc_str = format_timecode_ms(row.timestamp_ms)
+    pin_desc = (
+        f"画面坐标({row.coord_x_norm * 100:.0f}%,{row.coord_y_norm * 100:.0f}%)"
+        if (row.coord_x_norm is not None and row.coord_y_norm is not None)
+        else "整镜画面"
+    )
+    base_desc = (shot.visual_desc or shot.beat_label or "").strip()
+    patched_prompt = (
+        f"{base_desc} "
+        f"[客户审片定向修改 @ {tc_str} · {pin_desc} · {row.author_name}要求：{row.comment_text}]"
+    ).strip()
+
+    job = job_engine.enqueue(
+        job_type="shot_takes_generate",
+        project_id=project.id,
+        requires_local_gpu=False,
+        payload={
+            "project_id": project.id,
+            "shot_id": shot.id,
+            "take_count": safe_takes,
+            "tier": "draft_720p",
+            "custom_prompt": patched_prompt,
+            "use_endframe": True,
+            "review_comment_id": row.id,
+        },
+        max_retries=0,
+    )
+
+    state = _load_project_review_state(settings, project.id)
+    rw_map = state.get("comment_reworks") if isinstance(state.get("comment_reworks"), dict) else {}
+    now_iso = utc_now_iso()
+    rw_map[row.id] = {
+        "job_id": job.id,
+        "shot_id": shot.id,
+        "shot_index": int(shot.order_index) + 1,
+        "dispatched_at": now_iso,
+    }
+    state["comment_reworks"] = rw_map
+    _save_project_review_state(settings, project.id, state)
+
+    shot_no = int(shot.order_index) + 1
+    return CommentShotReworkResponse(
+        comment_id=row.id,
+        project_id=project.id,
+        shot_id=shot.id,
+        shot_index=shot_no,
+        job_id=job.id,
+        status=job.status,
+        take_count=safe_takes,
+        estimated_cost_cny=est_total,
+        patched_prompt=patched_prompt,
+        message=(
+            f"已将客户批注「{row.comment_text[:24]}」注入第 #{shot_no} 镜提示词，"
+            f"并派发 {safe_takes} 路局部重抽任务（Job {job.id[:8]}），其余合格镜头 100% 保留不重跑！"
+        ),
+    )
 
 
 def build_project_review_overview(

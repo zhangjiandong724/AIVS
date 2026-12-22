@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+import time
 from pathlib import Path
 
 from app.core.media_probe import find_media_binary
@@ -189,6 +190,36 @@ def test_phase5_step52_lightweight_frameio_pin_mapping_and_overlimit_change_orde
     assert local_ov["comments"][0]["shot_id"] == shot4.id
     assert local_ov["comments"][0]["shot_index"] == 4
     assert local_ov["comments"][0]["timecode_str"] == "00:12.400"
+
+    # Rev.1 验证：带客户原话一键局部重抽 Shot #4（含未锁 Animatic 409 红队拦截 + 锁稿后 202 派发成功）
+    r_rw_block = client.post(f"/api/v1/projects/{pid}/reviews/comments/{pin['id']}/rework-shot", json={"take_count": 2})
+    assert r_rw_block.status_code == 409, r_rw_block.text
+    assert r_rw_block.json()["error"]["code"] == "ANIMATIC_NOT_LOCKED"
+
+    # 锁定 Animatic 后再次一键带客户原话派发单镜重抽
+    proj_orm.stage = "ANIMATIC_REVIEW"
+    proj_orm.animatic_locked = 1
+    db_session.commit()
+
+    r_rw_ok = client.post(f"/api/v1/projects/{pid}/reviews/comments/{pin['id']}/rework-shot", json={"take_count": 2})
+    assert r_rw_ok.status_code == 202, r_rw_ok.text
+    rw_data = r_rw_ok.json()
+    assert rw_data["shot_id"] == shot4.id
+    assert rw_data["shot_index"] == 4
+    assert "00:12.400 处机身左上角高光略过曝" in rw_data["patched_prompt"]
+    deadline = time.perf_counter() + 60.0
+    job_status = ""
+    while time.perf_counter() < deadline:
+        jr = client.get(f"/api/v1/jobs/{rw_data['job_id']}").json()
+        job_status = jr["status"]
+        if job_status in ("succeeded", "failed", "cancelled"):
+            break
+        time.sleep(0.25)
+    assert job_status == "succeeded"
+
+    # 核验工作台列表自动带上已派发返工 Job ID
+    local_after_rw = client.get(f"/api/v1/projects/{pid}/reviews").json()
+    assert local_after_rw["comments"][0]["rework_job_id"] == rw_data["job_id"]
 
     # 导演在工作台标记已解决
     r_res = client.patch(

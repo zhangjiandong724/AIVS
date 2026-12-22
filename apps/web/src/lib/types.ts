@@ -1594,7 +1594,22 @@ export interface ReviewCommentItem {
   author_name: string;
   comment_text: string;
   resolved: boolean;
+  rework_job_id?: string | null;
+  rework_dispatched_at?: string | null;
   created_at: string;
+}
+
+export interface CommentShotReworkResponse {
+  comment_id: string;
+  project_id: string;
+  shot_id: string;
+  shot_index: number;
+  job_id: string;
+  status: string;
+  take_count: number;
+  estimated_cost_cny: number;
+  patched_prompt: string;
+  message: string;
 }
 
 export interface MilestoneLockCertificateItem {

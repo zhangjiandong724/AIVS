@@ -13,6 +13,7 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   XCircle,
 } from "lucide-react";
 import { ApiClientError, api } from "@/lib/api";
@@ -42,6 +43,7 @@ export function ClientReviewPortalPanel({
   const [overview, setOverview] = useState<ProjectReviewOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [reworkingCommentId, setReworkingCommentId] = useState<string | null>(null);
 
   const [clientName, setClientName] = useState("极光咖啡品牌部 · 王总监");
   const [milestone, setMilestone] = useState<ReviewMilestone>("rough_cut");
@@ -109,9 +111,26 @@ export function ClientReviewPortalPanel({
   async function handleToggleComment(commentId: string, resolved: boolean) {
     try {
       await api.toggleReviewCommentResolved(project.id, commentId, resolved);
+      onNotify(
+        resolved ? "已标记为已解决，外部客户审片页已同步变绿「已处理」！" : "已重新打开该批注为待处理。",
+        "ok"
+      );
       await loadOverview();
     } catch (err) {
       onNotify(err instanceof ApiClientError ? err.message : "更新批注状态失败", "error");
+    }
+  }
+
+  async function handleReworkShotFromComment(commentId: string) {
+    setReworkingCommentId(commentId);
+    try {
+      const res = await api.dispatchCommentShotRework(project.id, commentId, 2);
+      onNotify(res.message, "ok");
+      await loadOverview();
+    } catch (err) {
+      onNotify(err instanceof ApiClientError ? err.message : "派发单镜局部重抽失败", "error");
+    } finally {
+      setReworkingCommentId(null);
     }
   }
 
@@ -391,31 +410,53 @@ export function ClientReviewPortalPanel({
                       </span>
                     )}
                     <span className="text-[var(--text-muted)]">· {c.author_name}</span>
+                    {c.rework_job_id && (
+                      <span className="rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10.5px] text-emerald-300">
+                        已派发返工 Job {c.rework_job_id.slice(0, 8)}
+                      </span>
+                    )}
                   </div>
                   <p className="text-[13.5px] text-[var(--text-primary)]">{c.comment_text}</p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => void handleToggleComment(c.id, !c.resolved)}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-[11.5px] font-medium ${
-                    c.resolved
-                      ? "border-emerald-500/40 bg-emerald-500/12 text-emerald-300"
-                      : "border-[var(--border-strong)] bg-white/[0.03] text-[var(--text-secondary)] hover:text-white"
-                  }`}
-                >
-                  {c.resolved ? (
-                    <>
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      已解决
-                    </>
-                  ) : (
-                    <>
-                      <ShieldAlert className="h-3.5 w-3.5 text-amber-300" />
-                      标记已解决
-                    </>
+                <div className="flex flex-wrap items-center gap-2">
+                  {!c.resolved && c.shot_id && (
+                    <button
+                      type="button"
+                      disabled={reworkingCommentId === c.id}
+                      onClick={() => void handleReworkShotFromComment(c.id)}
+                      className="btn-mercury inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11.5px] font-semibold disabled:opacity-60"
+                    >
+                      {reworkingCommentId === c.id ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      )}
+                      带此批注一键局部重抽 {c.shot_index ? `Shot #${c.shot_index}` : "本镜"}
+                    </button>
                   )}
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleComment(c.id, !c.resolved)}
+                    className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-[11.5px] font-medium ${
+                      c.resolved
+                        ? "border-emerald-500/40 bg-emerald-500/12 text-emerald-300"
+                        : "border-[var(--border-strong)] bg-white/[0.03] text-[var(--text-secondary)] hover:text-white"
+                    }`}
+                  >
+                    {c.resolved ? (
+                      <>
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        已解决
+                      </>
+                    ) : (
+                      <>
+                        <ShieldAlert className="h-3.5 w-3.5 text-amber-300" />
+                        标记已解决
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
             ))}
           </div>

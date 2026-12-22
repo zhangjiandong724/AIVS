@@ -17,6 +17,7 @@ import type {
   BudgetSnapshot,
   ChangeOrderItem,
   ClientOrderItem,
+  CommentShotReworkResponse,
   ComplianceGate,
   CostLedgerItem,
   HealthResponse,
@@ -959,6 +960,11 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ resolved }),
     }),
+  dispatchCommentShotRework: (projectId: string, commentId: string, takeCount = 2) =>
+    request<CommentShotReworkResponse>(
+      `/api/v1/projects/${projectId}/reviews/comments/${commentId}/rework-shot`,
+      { method: "POST", body: JSON.stringify({ take_count: takeCount }) }
+    ),
   updateChangeOrderStatus: (
     projectId: string,
     changeOrderId: string,

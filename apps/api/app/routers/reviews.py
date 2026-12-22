@@ -6,9 +6,12 @@ from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.core.budget import BudgetReservationRegistry
 from app.core.errors import NotFoundError
+from app.core.job_engine import JobEngine
 from app.core.review_portal import (
     ChangeOrderRecord,
+    CommentShotReworkResponse,
     MilestoneLockCertificate,
     ProjectReviewOverviewResponse,
     PublicReviewPortalPayload,
@@ -19,6 +22,7 @@ from app.core.review_portal import (
     approve_and_lock_milestone,
     build_project_review_overview,
     create_review_session,
+    dispatch_comment_shot_rework,
     get_public_review_portal_payload,
     revoke_review_session,
     submit_portal_pin_comment,
@@ -27,8 +31,15 @@ from app.core.review_portal import (
     update_change_order_status,
 )
 from app.core.vram_arbiter import VRAMLeaseManager
-from app.deps import get_db, get_vram_arbiter
+from app.deps import (
+    get_db,
+    get_job_engine,
+    get_provider_registry,
+    get_reservation_registry_dep,
+    get_vram_arbiter,
+)
 from app.models.domain import Project
+from app.providers.registry import ProviderRegistry
 
 router = APIRouter(prefix="/api/v1", tags=["client-review-portal"])
 
@@ -60,6 +71,10 @@ class ApproveMilestoneRequest(BaseModel):
 
 class ToggleCommentResolvedRequest(BaseModel):
     resolved: bool
+
+
+class CommentShotReworkRequest(BaseModel):
+    take_count: int = Field(default=2, ge=1, le=4)
 
 
 class UpdateChangeOrderStatusRequest(BaseModel):
@@ -147,6 +162,35 @@ def toggle_comment_resolved_endpoint(
         project_id=project_id,
         comment_id=comment_id,
         resolved=payload.resolved,
+    )
+
+
+@router.post(
+    "/projects/{project_id}/reviews/comments/{comment_id}/rework-shot",
+    response_model=CommentShotReworkResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="一键携带客户打点批注原话派发对应单镜局部重抽返工任务（受 Animatic 与预算熔断保护）",
+)
+def dispatch_comment_shot_rework_endpoint(
+    project_id: str,
+    comment_id: str,
+    payload: CommentShotReworkRequest | None = None,
+    db: Session = Depends(get_db),
+    job_engine: JobEngine = Depends(get_job_engine),
+    provider_registry: ProviderRegistry = Depends(get_provider_registry),
+    reservations: BudgetReservationRegistry = Depends(get_reservation_registry_dep),
+    vram_arbiter: VRAMLeaseManager = Depends(get_vram_arbiter),
+) -> CommentShotReworkResponse:
+    req = payload or CommentShotReworkRequest()
+    return dispatch_comment_shot_rework(
+        db,
+        settings=vram_arbiter.settings,
+        job_engine=job_engine,
+        provider_registry=provider_registry,
+        reservations=reservations,
+        project_id=project_id,
+        comment_id=comment_id,
+        take_count=req.take_count,
     )
 
 
