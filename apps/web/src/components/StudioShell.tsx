@@ -471,6 +471,21 @@ export function StudioShell() {
                 <div className="hidden items-center gap-1 border-l border-white/10 pl-3 lg:flex">
                   <button
                     type="button"
+                    data-testid="topbar-autopilot-btn"
+                    onClick={() => {
+                      if (projects.length > 0) {
+                        enterProjectWorkbench(projects[0].id, "step1");
+                      } else {
+                        setNewProjectBp("short_drama");
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--accent-bright)] transition-colors hover:bg-[var(--accent-surface)]/80"
+                  >
+                    <Sparkles className="h-3 w-3 text-[var(--accent)]" />
+                    AI 全自动制片
+                  </button>
+                  <button
+                    type="button"
                     data-testid="topbar-hybrid-v3-btn"
                     onClick={() => {
                       if (projects.length > 0) {

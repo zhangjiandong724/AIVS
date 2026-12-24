@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import select
 
 from app.core.animatic_renderer import run_animatic_render_pipeline
+from app.core.autopilot_orchestrator import run_autopilot_pipeline
 from app.core.comfyui_workflows import run_comfyui_studio_render
 from app.core.compliance import _collect_project_media_ids, evaluate_compliance_gate
 from app.core.creative_director_v3 import run_hybrid_production_pipeline
@@ -491,6 +492,33 @@ def _make_hybrid_v3_produce_handler(provider_gateway: BillableProviderGateway):
     return handle_hybrid_v3_produce
 
 
+def _make_autopilot_run_handler(provider_gateway: BillableProviderGateway):
+    def handle_autopilot_run(payload: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+        project_id = str(payload.get("project_id") or ctx.project_id or "").strip()
+        if not project_id:
+            raise ValueError("payload 缺少必填字段 project_id")
+        mode = str(payload.get("mode") or "full_to_animatic")
+        if mode not in ("full_to_animatic", "single_stage"):
+            mode = "full_to_animatic"
+        return run_autopilot_pipeline(
+            job_id=ctx.job_id,
+            project_id=project_id,
+            seed_prompt=str(payload.get("seed_prompt") or ""),
+            mode=mode,  # type: ignore[arg-type]
+            target_stage=payload.get("target_stage"),
+            enable_web_search=bool(payload.get("enable_web_search", True)),
+            auto_lock_bible=bool(payload.get("auto_lock_bible", True)),
+            generate_bible_images=bool(payload.get("generate_bible_images", True)),
+            db_manager=ctx.db_manager,
+            settings=ctx.settings,
+            provider_gateway=provider_gateway,
+            report_progress=ctx.report_progress,
+            check_cancelled=ctx.check_cancelled,
+        )
+
+    return handle_autopilot_run
+
+
 def register_builtin_handlers(
     engine: JobEngine,
     *,
@@ -517,6 +545,10 @@ def register_builtin_handlers(
         engine.register_handler(
             "hybrid_v3_produce",
             _make_hybrid_v3_produce_handler(provider_gateway),
+        )
+        engine.register_handler(
+            "autopilot_run",
+            _make_autopilot_run_handler(provider_gateway),
         )
     if vram_arbiter is not None:
         engine.register_handler(

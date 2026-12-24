@@ -1932,3 +1932,113 @@ export interface HybridStudioOverview {
   cost_summary: HybridCostSummary;
   shots: HybridShotItem[];
 }
+
+// AIVS 3.1：一句话全自动制片总控（联网搜资料 → 提示词剧本 → 圣经定妆 → 分镜 Prompt → 动态预演）
+export type AutopilotStageId =
+  | "stage1_research"
+  | "stage2_script"
+  | "stage3_bible"
+  | "stage4_storyboard"
+  | "stage5_animatic";
+
+export interface AutopilotStageState {
+  stage_id: AutopilotStageId;
+  title: string;
+  desc: string;
+  status: "pending" | "running" | "completed" | "failed";
+  summary: string;
+  cost_cny: number;
+  updated_at: string | null;
+}
+
+export interface ResearchDossierItem {
+  topic_title: string;
+  search_queries: string[];
+  web_search_enabled: boolean;
+  live_sources_found: number;
+  raw_sources: Array<{ title: string; url: string; snippet: string; provider: string }>;
+  core_premise: string;
+  timeline_facts: Array<{ phase: string; fact: string; dramatic_value: string }>;
+  visual_authenticity_rules: string[];
+  forbidden_anachronisms: string[];
+  dramatic_hooks: string[];
+  key_entities: Array<{
+    asset_type: string;
+    name: string;
+    role_desc: string;
+    visual_anchor_prompt: string;
+    ocr_required_texts: string[];
+  }>;
+  master_style_prompt: string;
+  research_engine: string;
+  researched_at: string;
+}
+
+export interface AutopilotScriptPackageItem {
+  episode_title: string;
+  logline: string;
+  master_director_prompt: string;
+  three_act_beats: string[];
+  script_text: string;
+  plan_version_id: string | null;
+  version_no: number;
+  ad_law_sanitized_count: number;
+  provider: string;
+  model_name: string;
+}
+
+export interface AutopilotBibleAssetSummaryItem {
+  bible_asset_id: string;
+  asset_type: string;
+  name: string;
+  canonical_prompt: string;
+  locked: boolean;
+  anchor_media_id: string | null;
+  anchor_stream_url: string | null;
+  ocr_required_texts: string[];
+}
+
+export interface AutopilotShotCardItem {
+  shot_id: string;
+  order_index: number;
+  beat_label: string;
+  duration_ms: number;
+  shot_size: string;
+  camera_motion: string;
+  visual_desc: string;
+  narration_text: string;
+  image_prompt: string;
+  video_prompt: string;
+  bound_bible_names: string[];
+  keyframe_media_id: string | null;
+  keyframe_stream_url: string | null;
+}
+
+export interface AutopilotStateRecord {
+  project_id: string;
+  project_title: string;
+  blueprint_type: string;
+  seed_prompt: string;
+  last_job_id: string | null;
+  awaiting_human_gate: boolean;
+  animatic_locked: boolean;
+  total_cost_cny: number;
+  stages: AutopilotStageState[];
+  dossier: ResearchDossierItem | null;
+  script_package: AutopilotScriptPackageItem | null;
+  bible_assets: AutopilotBibleAssetSummaryItem[];
+  storyboard_shots: AutopilotShotCardItem[];
+  animatic: {
+    render_id: string;
+    video_media_id: string;
+    video_stream_url: string;
+    video_duration_ms: number;
+    audio_stream_url: string | null;
+    audio_duration_ms: number | null;
+    sync_delta_ms: number;
+    shot_count: number;
+    has_audio: boolean;
+    rendered_at: string;
+  } | null;
+  updated_at: string;
+}

@@ -52,6 +52,7 @@ import type {
   TargetPlatform,
 } from "@/lib/types";
 import { BrandMark, FloatingIcon3D, SIX_PIPELINE_STEPS, type StepId } from "./StudioIcons3D";
+import { AutopilotStudioPanel } from "./AutopilotStudioPanel";
 import { CreativeHybridStudioPanel } from "./CreativeHybridStudioPanel";
 import { ReferenceAnalysisPanel } from "./ReferenceAnalysisPanel";
 import { CreativeScriptPanel } from "./CreativeScriptPanel";
@@ -1061,6 +1062,29 @@ export function ProjectWorkbenchView({
 
               <div className="min-w-0 flex-1 overflow-y-auto p-5 xl:p-6">
                 {/* STEP 01 子目实现 */}
+                {activeStepId === "step1" && activeSubId === "autopilot" && (
+                  <AutopilotStudioPanel
+                    project={project}
+                    onOpenKeyVaultDrawer={onOpenKeyVaultDrawer}
+                    onLockAnimaticAndProceed={async () => {
+                      await api.lockAnimatic(project.id, true);
+                      await onRefreshAll();
+                      onNotify("已通过人工终审锁稿，正在进入 Step 5 视频工厂！", "ok");
+                      setActiveStepId("step5");
+                      setActiveSubId("takes");
+                    }}
+                    onJumpToHybridV3={() => {
+                      setActiveStepId("step3");
+                      setActiveSubId("hybrid_v3");
+                    }}
+                    onJumpToVideoFactory={() => {
+                      setActiveStepId("step5");
+                      setActiveSubId("takes");
+                    }}
+                    onRefreshAll={onRefreshAll}
+                    onNotify={onNotify}
+                  />
+                )}
                 {activeStepId === "step1" && activeSubId === "setup" && (
                   <form onSubmit={handleSaveProjectFields} className="max-w-2xl space-y-5">
                     <div>

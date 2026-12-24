@@ -11,6 +11,8 @@ import type {
   VideoTier,
   AspectRatio,
   AudioAlignmentPayload,
+  AutopilotStageId,
+  AutopilotStateRecord,
   BibleAssetItem,
   BibleAssetType,
   BlueprintCatalogItem,
@@ -1161,4 +1163,44 @@ export const api = {
         body: JSON.stringify(body || { prefer_t2i_plus_motion: true, auto_lock_animatic: true }),
       }
     ),
+
+  // AIVS 3.1：一句话全自动制片总控（Autopilot）
+  getAutopilotState: (projectId: string) =>
+    request<AutopilotStateRecord>(`/api/v1/projects/${projectId}/autopilot`),
+  triggerAutopilotRun: (
+    projectId: string,
+    body: {
+      seed_prompt?: string;
+      mode?: "full_to_animatic" | "single_stage";
+      target_stage?: AutopilotStageId | null;
+      enable_web_search?: boolean;
+      auto_lock_bible?: boolean;
+      generate_bible_images?: boolean;
+    }
+  ) =>
+    request<{
+      job_id: string;
+      status: string;
+      project_id: string;
+      mode: string;
+      target_stage: AutopilotStageId | null;
+      sse_url: string;
+    }>(`/api/v1/projects/${projectId}/autopilot/run`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  patchAutopilotDossier: (
+    projectId: string,
+    body: {
+      seed_prompt?: string;
+      core_premise?: string;
+      master_style_prompt?: string;
+      visual_authenticity_rules?: string[];
+      forbidden_anachronisms?: string[];
+    }
+  ) =>
+    request<AutopilotStateRecord>(`/api/v1/projects/${projectId}/autopilot/dossier`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
 };
