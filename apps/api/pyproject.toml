@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aivs-api"
-version = "2.0.0-alpha.2"
+version = "2.1.0"
 description = "AIVS 2.0 工业级 AI 视频创意与制片引擎核心后端"
 requires-python = ">=3.11"
 dependencies = [

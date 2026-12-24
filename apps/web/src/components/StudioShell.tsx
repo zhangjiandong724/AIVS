@@ -81,6 +81,44 @@ export function StudioShell() {
   // 当 activeProjectId 非空时进入 Layer 2（LOX 三栏项目制片台）
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [activeProjectStep, setActiveProjectStep] = useState<StepId>("step1");
+  const [urlHydrated, setUrlHydrated] = useState(false);
+
+  // AIVS 2.1 URL 状态持久化：F5 刷新后自动留在当前项目与步骤，不再被踢回首页
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const p = params.get("project");
+    const st = params.get("step") as StepId | null;
+    const nav = params.get("nav") as RailNavId | null;
+    if (p) {
+      setActiveProjectId(p);
+      if (st && ["step1", "step2", "step3", "step4", "step5", "step6"].includes(st)) {
+        setActiveProjectStep(st);
+      }
+    } else if (nav && RAIL_ITEMS.some((r) => r.id === nav)) {
+      setNavId(nav);
+    }
+    setUrlHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!urlHydrated || typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (activeProjectId) {
+      url.searchParams.set("project", activeProjectId);
+      url.searchParams.set("step", activeProjectStep);
+      url.searchParams.delete("nav");
+    } else {
+      url.searchParams.delete("project");
+      url.searchParams.delete("step");
+      if (navId !== "home") {
+        url.searchParams.set("nav", navId);
+      } else {
+        url.searchParams.delete("nav");
+      }
+    }
+    window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+  }, [urlHydrated, activeProjectId, activeProjectStep, navId]);
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [projects, setProjects] = useState<ProjectItem[]>([]);
@@ -297,6 +335,7 @@ export function StudioShell() {
             setNavId("business");
             setBusinessSubTab("jobs");
           }}
+          onStepChange={setActiveProjectStep}
           onRefreshAll={refreshAll}
           onNotify={notify}
         />

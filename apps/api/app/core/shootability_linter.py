@@ -187,6 +187,7 @@ def run_shootability_linter(
     blueprint_type: str,
     target_duration_ms: int,
     bible_assets_by_id: dict[str, dict[str, Any]],
+    project_target_duration_ms: int | None = None,
 ) -> ShootabilityLintReport:
     """
     执行 AIVS 2.0 全部 10 条可拍性硬规则（SL-001 ~ SL-010）全量扫描。
@@ -354,7 +355,7 @@ def run_shootability_linter(
                 )
             )
 
-    # SL-010: 全片总时长与目标时长/主音轨长度偏差 > 200ms
+    # SL-010: 全片总时长与目标时长/主音轨长度偏差 > 200ms + AIVS 2.1 立项目标时长双基准预警（超 ±15%）
     total_dur = sum(s.duration_ms for s in shots)
     delta_ms = total_dur - target_duration_ms
     if shots and abs(delta_ms) > 200:
@@ -367,6 +368,25 @@ def run_shootability_linter(
                 title=f"全片总时长偏差 {delta_ms:+d}ms（超 ±200ms 硬红线）",
                 detail=f"当前镜头总长 {total_dur}ms，目标/音轨时长 {target_duration_ms}ms，差值 {abs(delta_ms)}ms。",
                 suggested_fix="触发自动时长对齐补偿，在安全时长区间内平衡尾镜与各镜呼吸帧。",
+            )
+        )
+    if (
+        shots
+        and project_target_duration_ms
+        and project_target_duration_ms >= 5000
+        and abs(total_dur - project_target_duration_ms) / float(project_target_duration_ms) > 0.15
+    ):
+        proj_diff_s = (total_dur - project_target_duration_ms) / 1000.0
+        rec_speed = round(max(0.8, min(1.35, total_dur / float(project_target_duration_ms))), 2)
+        issues.append(
+            LintIssue(
+                rule_id="SL-010",
+                severity="WARN",
+                shot_index=None,
+                shot_id=None,
+                title=f"音轨总长 {total_dur / 1000:.1f}s 偏离立项目标 {project_target_duration_ms / 1000:.0f}s（{proj_diff_s:+.1f}s）",
+                detail="Audio-Locked 已锁死音画同步，但整体时长明显偏离客户合同目标秒数（超 ±15%）。",
+                suggested_fix=f"建议精简/扩充口播字数，或调整配音语速至 {rec_speed}x 后重新锁定音轨。",
             )
         )
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator, model_validator
 
 BlueprintType = Literal["product_ad", "talking_head", "short_drama", "viral_ab"]
 TargetPlatform = Literal["douyin", "xiaohongshu", "wechat_channels", "bilibili", "youtube"]
@@ -124,13 +124,23 @@ class ProjectCreate(BaseModel):
     intake_source: str = Field(..., min_length=1, max_length=60)
     target_platform: TargetPlatform = "douyin"
     aspect_ratio: AspectRatio = "9:16"
-    target_duration_ms: int = Field(default=60000, ge=5000, le=600000)
+    target_duration_ms: int | None = Field(default=None, ge=5000, le=600000)
+    duration_sec: int | None = Field(default=None, ge=5, le=600)
     goal: str = Field(..., min_length=1, max_length=80)
     brief_text: str = Field(..., min_length=1, max_length=20000)
     series_id: str | None = None
     episode_no: int | None = Field(default=None, ge=1)
     budget_cap_cny: float = Field(default=150.0, ge=0.0, le=1000000.0)
     max_free_revisions: int = Field(default=2, ge=0, le=20)
+
+    @model_validator(mode="after")
+    def _resolve_duration(self) -> ProjectCreate:
+        if self.target_duration_ms is None:
+            if self.duration_sec is not None:
+                self.target_duration_ms = int(self.duration_sec) * 1000
+            else:
+                self.target_duration_ms = 60000
+        return self
 
     @field_validator("title", "intake_source", "goal", "brief_text")
     @classmethod
@@ -469,6 +479,8 @@ class MediaMountDirectoryRequest(BaseModel):
     license_status: LicenseStatus = "unverified"
     license_holder: str | None = Field(default=None, max_length=120)
     license_expires_at: str | None = Field(default=None, max_length=64)
+    source_tag: str | None = Field(default=None, max_length=80)
+    project_id: str | None = Field(default=None, max_length=80)
     deduplicate: bool = True
 
     @field_validator("directory")
@@ -541,6 +553,7 @@ class MediaIngestResponse(BaseModel):
 class MediaDirectoryMountResponse(BaseModel):
     directory: str
     mounted_count: int
+    newly_mounted_count: int = 0
     deduplicated_count: int
     skipped_count: int
     failed_count: int

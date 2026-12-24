@@ -33,6 +33,10 @@ SfxPresetId = Literal[
     "espresso_steam_hiss",
     "camera_shutter_click",
     "sub_bass_impact",
+    "snooker_chalk_brush",
+    "snooker_cue_break",
+    "snooker_ball_scatter",
+    "snooker_pocket_drop",
 ]
 
 
@@ -192,6 +196,30 @@ SFX_PRESET_CATALOG: dict[SfxPresetId, SfxPresetInfo] = {
         duration_ms=1100,
         description="片尾 Brand Packshot 品牌定格时的电影级低频重击收尾",
     ),
+    "snooker_chalk_brush": SfxPresetInfo(
+        id="snooker_chalk_brush",
+        label="斯诺克巧克擦拭杆头 (Chalk Brush)",
+        duration_ms=650,
+        description="细腻微距巧克粉擦拭皮头的沙沙高频质感拟音，适合开场悬念铺垫",
+    ),
+    "snooker_cue_break": SfxPresetInfo(
+        id="snooker_cue_break",
+        label="斯诺克清脆一击开球 (Cue-Ball Crack)",
+        duration_ms=520,
+        description="酚醛树脂母球高速撞击瞬间的干脆高瞬态“咔哒”破寂声",
+    ),
+    "snooker_ball_scatter": SfxPresetInfo(
+        id="snooker_ball_scatter",
+        label="红球清脆连环碰撞 (Red Balls Scatter)",
+        duration_ms=980,
+        description="开球炸散或精准走位时的多颗台球清脆连环立体声碰撞拟音",
+    ),
+    "snooker_pocket_drop": SfxPresetInfo(
+        id="snooker_pocket_drop",
+        label="黑球稳稳落袋闷响 (Pocket Drop Thud)",
+        duration_ms=680,
+        description="目标球撞击袋口黄铜边并滚入皮网球袋的低沉收官落袋声",
+    ),
 }
 
 
@@ -297,6 +325,57 @@ def synthesize_sfx_wav(preset_id: SfxPresetId, out_dir: Path) -> tuple[Path, int
             burst = _white() * 0.45 + 0.55 * math.sin(2 * math.pi * 1680.0 * t)
             l_val = burst * env * 0.58
             r_val = burst * env * 0.54
+        elif preset_id == "snooker_chalk_brush":
+            # 细腻巧克粉擦拭皮头的沙沙高频颗粒感
+            env = math.sin(math.pi * u) ** 1.3 * (0.72 + 0.28 * math.sin(2 * math.pi * 6.0 * t))
+            n_l, n_r = _white(), _white()
+            lp_l = 0.25 * lp_l + 0.75 * n_l
+            lp_r = 0.25 * lp_r + 0.75 * n_r
+            l_val = (n_l - 0.72 * lp_l) * env * 0.34
+            r_val = (n_r - 0.72 * lp_r) * env * 0.34
+        elif preset_id == "snooker_cue_break":
+            # 酚醛树脂台球干脆高瞬态“咔哒”击球声（2.2kHz + 4.8kHz 谐振极速衰减）
+            imp = math.exp(-t * 95.0)
+            ring = math.exp(-t * 42.0)
+            click = (
+                0.55 * math.sin(2 * math.pi * 2350.0 * t)
+                + 0.35 * math.sin(2 * math.pi * 4920.0 * t)
+                + 0.22 * math.sin(2 * math.pi * 7600.0 * t)
+                + 0.30 * _white() * math.exp(-t * 180.0)
+            )
+            body = 0.28 * math.sin(2 * math.pi * 380.0 * t) * math.exp(-t * 35.0)
+            l_val = (click * imp + click * 0.35 * ring + body) * 0.72
+            r_val = (click * imp * 0.96 + click * 0.35 * ring + body) * 0.72
+        elif preset_id == "snooker_ball_scatter":
+            # 多颗台球清脆立体声连环撞击（5 次错落微延迟击球瞬态）
+            hits = ((0.01, 1.0, 0.50), (0.09, 0.78, 0.32), (0.19, 0.65, 0.70), (0.31, 0.52, 0.40), (0.46, 0.38, 0.62))
+            l_acc = 0.0
+            r_acc = 0.0
+            for h_t, amp, pan in hits:
+                dt = t - h_t
+                if 0.0 <= dt < 0.14:
+                    e_h = math.exp(-dt * 85.0)
+                    sig = (
+                        0.55 * math.sin(2 * math.pi * (2420.0 + pan * 320.0) * dt)
+                        + 0.35 * math.sin(2 * math.pi * (5100.0 - pan * 260.0) * dt)
+                        + 0.20 * _white() * math.exp(-dt * 160.0)
+                    ) * e_h * amp
+                    l_acc += sig * (1.0 - pan * 0.5)
+                    r_acc += sig * (0.5 + pan * 0.5)
+            l_val = l_acc * 0.68
+            r_val = r_acc * 0.68
+        elif preset_id == "snooker_pocket_drop":
+            # 黑球落入皮网球袋：先轻微袋口边触碰，随后 110ms 低沉皮网缓冲闷响
+            edge_hit = math.sin(2 * math.pi * 1650.0 * t) * math.exp(-t * 70.0) * 0.32
+            dt2 = max(0.0, t - 0.11)
+            thud = (
+                (0.75 * math.sin(2 * math.pi * (125.0 * math.exp(-dt2 * 6.0) + 52.0) * dt2) + 0.20 * _white() * math.exp(-dt2 * 28.0))
+                * (1.0 if t >= 0.11 else 0.0)
+                * math.exp(-dt2 * 14.0)
+                * 0.70
+            )
+            l_val = edge_hit + thud
+            r_val = edge_hit * 0.92 + thud
         else:  # sub_bass_impact
             env = min(1.0, u / 0.015) * math.exp(-u * 3.8)
             freq = 115.0 * math.exp(-u * 2.2) + 38.0
@@ -619,19 +698,37 @@ def compile_project_timeline_ir(
         a2_clips = existing_a2.clips
     elif auto_populate_sfx and shots:
         sfx_plan: list[tuple[int, SfxPresetId, str]] = []
-        sfx_plan.append((0, "metallic_light_blade", "开场 3 秒钩子光刀拟音"))
-        if len(shots) >= 3:
-            mid_start = v1_clips[len(shots) // 3].timeline_start_ms
-            sfx_plan.append((max(0, mid_start - 150), "cinematic_whoosh", "中段切景气浪转场"))
-        if len(shots) >= 5:
-            tex_start = v1_clips[len(shots) // 2].timeline_start_ms
-            sfx_plan.append((tex_start, "espresso_steam_hiss", "材质细节/萃取微声拟音"))
-        if len(shots) >= 7:
-            clk_start = v1_clips[(len(shots) * 3) // 4].timeline_start_ms
-            sfx_plan.append((clk_start, "camera_shutter_click", "卖点定格机械微动点击"))
-        if len(shots) >= 2:
-            end_start = v1_clips[-1].timeline_start_ms
-            sfx_plan.append((end_start, "sub_bass_impact", "品牌尾版低频重击收尾"))
+        proj_ctx = f"{project.title} {project.brief_text} {project.goal}".lower()
+        is_snooker_proj = any(k in proj_ctx for k in ("台球", "斯诺克", "snooker", "球房", "星牌", "奥德威", "塞尔比"))
+        if is_snooker_proj:
+            sfx_plan.append((0, "snooker_chalk_brush", "开场巧克擦拭杆头微声"))
+            sfx_plan.append((max(0, min(1400, v1_clips[0].duration_ms // 2)), "snooker_cue_break", "清脆破寂一击开球声"))
+            if len(shots) >= 4:
+                sc_start = v1_clips[len(shots) // 3].timeline_start_ms
+                sfx_plan.append((max(0, sc_start + 120), "snooker_ball_scatter", "红球阵清脆连环撞击"))
+            if len(shots) >= 7:
+                hero_start = v1_clips[len(shots) // 2].timeline_start_ms
+                sfx_plan.append((max(0, hero_start + 200), "snooker_cue_break", "冠军高光挥杆清脆击球"))
+            if len(shots) >= 9:
+                drop_start = v1_clips[-2].timeline_start_ms
+                sfx_plan.append((max(0, drop_start + 450), "snooker_pocket_drop", "决胜黑球稳稳落袋闷响"))
+            if len(shots) >= 2:
+                end_start = v1_clips[-1].timeline_start_ms
+                sfx_plan.append((end_start, "sub_bass_impact", "南运春天品牌落版低频收尾"))
+        else:
+            sfx_plan.append((0, "metallic_light_blade", "开场 3 秒钩子光刀拟音"))
+            if len(shots) >= 3:
+                mid_start = v1_clips[len(shots) // 3].timeline_start_ms
+                sfx_plan.append((max(0, mid_start - 150), "cinematic_whoosh", "中段切景气浪转场"))
+            if len(shots) >= 5:
+                tex_start = v1_clips[len(shots) // 2].timeline_start_ms
+                sfx_plan.append((tex_start, "espresso_steam_hiss", "材质细节/萃取微声拟音"))
+            if len(shots) >= 7:
+                clk_start = v1_clips[(len(shots) * 3) // 4].timeline_start_ms
+                sfx_plan.append((clk_start, "camera_shutter_click", "卖点定格机械微动点击"))
+            if len(shots) >= 2:
+                end_start = v1_clips[-1].timeline_start_ms
+                sfx_plan.append((end_start, "sub_bass_impact", "品牌尾版低频重击收尾"))
 
         for s_idx, (st_ms, preset_id, lbl) in enumerate(sfx_plan, start=1):
             sfx_mf = _ensure_sfx_media_file(db, settings, preset_id)

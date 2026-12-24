@@ -6,11 +6,11 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v2.0.0--final-10B981?style=flat-square" alt="Version"/>
+  <img src="https://img.shields.io/badge/Version-v2.1.0-10B981?style=flat-square" alt="Version"/>
   <img src="https://img.shields.io/badge/Backend-FastAPI%20%2B%20SQLite%20WAL-0EA5E9?style=flat-square" alt="Backend"/>
   <img src="https://img.shields.io/badge/Frontend-Next.js%2015%20%2B%20Three.js-18181B?style=flat-square" alt="Frontend"/>
   <img src="https://img.shields.io/badge/GPU-RTX%204080%20NVENC%20%2B%20ComfyUI-76B900?style=flat-square" alt="GPU"/>
-  <img src="https://img.shields.io/badge/Tests-61%20Passed%20(100%25)-10B981?style=flat-square" alt="Tests"/>
+  <img src="https://img.shields.io/badge/Tests-62%20Passed%20(100%25)-10B981?style=flat-square" alt="Tests"/>
 </p>
 
 ---
@@ -218,10 +218,10 @@ AIVS 2.0 默认以 **`mock_offline`（零成本全离线模式）** 启动，开
 
 ## 七、自动化测试与工程验证
 
-项目已沉淀 24 组自动化测试与红队负面测试（覆盖预算并发熔断、Animatic 409 门禁、显存仲裁、版权水印拦截、`Decimal` 零误差对账与 `ffprobe` AIGC 容器二进制核验）：
+项目已沉淀 25 组自动化测试与红队负面测试（**62 Passed, 0 Failed**，覆盖预算并发熔断、Animatic 409 门禁、显存仲裁、版权水印拦截、`Decimal` 零误差对账、`ffprobe` AIGC 容器二进制核验，以及 AIVS 2.1 全量实战升级验收）：
 
 ```powershell
-# 运行全套 61 项后端自动化与红队测试
+# 运行全套 62 项后端自动化与红队测试
 cd apps\api
 .\.venv\Scripts\pytest.exe -q
 
@@ -233,9 +233,10 @@ npm.cmd run build
 
 ---
 
-## 八、研发里程碑与核心文档导航
+## 八、版本演进与核心文档导航
 
-AIVS 2.0 全部 6 个开发阶段（Phase 0 ~ Phase 5）均已通过实机自验与终审签收，并保留完整 Git 阶段标签（`phase0-baseline` → `v2.0.0-final`）：
+- **🆕 `v2.1.0`（真实商单全链路压测大升级）**：基于真实 60 秒门店商业宣传片实战，一次性完成 **23 项核心体验与引擎升级**——新增公共 64 位浮点电影虚拟摄影机（Animatic 与视频工厂双共享：平推左→右/右→左、弧线环绕、拉远揭示、宽屏保全、0-B-frame NVENC）、单镜实拍直绑、自然排序去重与虚焦入库体检、语义不劈词切镜、本地生活广告法词库、包尾长地址自动双行排版不截断、斯诺克垂直物理拟音库、工作台 URL 状态持久化与项目级文件隔离（详见 [AIVS 2.1 升级验收报告](docs/deliverables/AIVS_2.1_实测问题全量升级与验收报告.md)）。
+- **`v2.0.0-final`（Phase 0 ~ Phase 5 全 6 期收官基线）**：完整保留全部 Git 阶段标签（`phase0-baseline` → `v2.0.0-final` → `v2.1.0`）。
 
 - **[AIVS 2.0 工业级全案定稿方案](AIVS_2.0_工业级全案定稿方案.md)** — 产品定位、单元经济模型、四大 DAG 蓝图与商业运营体系
 - **[全周期分期研发路线与验收总纲](docs/01_全周期分期研发路线与验收总纲.md)** — Phase 0 ~ Phase 5 全 24 步详细规格与验收红线

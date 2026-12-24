@@ -73,6 +73,7 @@ class ShotUpdateRequest(BaseModel):
     visual_desc: str | None = Field(default=None, min_length=2, max_length=600)
     narration_text: str | None = Field(default=None, max_length=300)
     bible_asset_ids: list[str] | None = None
+    keyframe_media_id: str | None = Field(default=None, max_length=120)
 
 
 class ShotSplitRequest(BaseModel):

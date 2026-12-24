@@ -138,6 +138,7 @@ class ShotRead(BaseModel):
     visual_desc: str
     narration_text: str
     bible_asset_ids: list[str]
+    keyframe_media_id: str | None = None
     model_prompts: dict[str, str]
     lint_warnings: list[dict[str, Any]]
     qc_status: str
@@ -165,6 +166,7 @@ class ShotRead(BaseModel):
             visual_desc=row.visual_desc,
             narration_text=row.narration_text,
             bible_asset_ids=[str(x) for x in b_ids] if isinstance(b_ids, list) else [],
+            keyframe_media_id=row.keyframe_media_id,
             model_prompts={str(k): str(v) for k, v in prompts.items()} if isinstance(prompts, dict) else {},
             lint_warnings=warns if isinstance(warns, list) else [],
             qc_status=row.qc_status,

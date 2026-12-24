@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -88,6 +89,71 @@ class IngestResult:
     deduplicated: bool
 
 
+_COPY_SUFFIX_RE = re.compile(r"(?:\(\d+\)|（\d+）|[\s_-]copy|副本)$", re.IGNORECASE)
+
+
+def _natural_dedup_sort_key(path: Path) -> tuple[int, int, str]:
+    """
+    AIVS 2.1 去重排序键：
+    优先把干净原文件名排在带 `(1)` / `（1）` / `copy` / `副本` 的重复副本之前，
+    杜绝 ASCII 中 `(` < `.` 导致去重误保留 `IMG_2232(1).JPG` 的问题。
+    """
+    stem = path.stem.strip()
+    has_copy_suffix = 1 if _COPY_SUFFIX_RE.search(stem) else 0
+    return (has_copy_suffix, len(path.name), path.name.lower())
+
+
+def inspect_media_quality(
+    file_path: Path,
+    media_kind: str,
+    width: int | None,
+    height: int | None,
+) -> dict[str, Any]:
+    """
+    AIVS 2.1 轻量本地入库体检（零外网耗时 < 25ms/张）：
+    - 方向标签：landscape / portrait / square；
+    - 分辨率检查：图片长边 < 900px 标记 low_res；
+    - 边缘拉普拉斯清晰度评分：自动揪出明显手抖虚焦废片（如 IMG_1326.JPG）。
+    """
+    flags: list[str] = []
+    orientation = "unknown"
+    aspect_ratio = None
+    if width and height and width > 0 and height > 0:
+        aspect_ratio = round(width / float(height), 3)
+        if 0.85 <= aspect_ratio <= 1.20:
+            orientation = "square"
+        elif aspect_ratio > 1.20:
+            orientation = "landscape"
+        else:
+            orientation = "portrait"
+        if media_kind == "image" and max(width, height) < 900:
+            flags.append("low_res")
+
+    sharpness_score: float | None = None
+    if media_kind == "image" and file_path.is_file():
+        try:
+            from PIL import Image, ImageFilter, ImageStat
+
+            with Image.open(file_path) as im:
+                gray = im.convert("L")
+                gray.thumbnail((640, 640), Image.Resampling.BILINEAR)
+                edges = gray.filter(ImageFilter.FIND_EDGES)
+                stat = ImageStat.Stat(edges)
+                sharpness_score = round(float(stat.stddev[0]), 2)
+                if sharpness_score < 13.5:
+                    flags.append("blurry_suspected")
+        except Exception:
+            sharpness_score = None
+
+    return {
+        "orientation": orientation,
+        "aspect_ratio": aspect_ratio,
+        "sharpness_score": sharpness_score,
+        "quality_flags": flags,
+        "recommended_for_master": len(flags) == 0,
+    }
+
+
 def mount_local_file(
     db: Session,
     settings: Settings,
@@ -96,6 +162,8 @@ def mount_local_file(
     license_status: str = "unverified",
     license_holder: str | None = None,
     license_expires_at: str | None = None,
+    source_tag: str | None = None,
+    project_id: str | None = None,
     deduplicate: bool = True,
 ) -> IngestResult:
     """
@@ -130,6 +198,11 @@ def mount_local_file(
     has_thumb = generate_media_thumbnail(target, thumb_path, media_kind, probe.duration_ms, settings)
     probe.metadata["thumbnail_path"] = str(thumb_path) if has_thumb else None
     probe.metadata["has_thumbnail"] = has_thumb
+    probe.metadata["quality_audit"] = inspect_media_quality(target, media_kind, probe.width, probe.height)
+    if source_tag and source_tag.strip():
+        probe.metadata["source_tag"] = source_tag.strip()
+    if project_id and project_id.strip():
+        probe.metadata["project_id"] = project_id.strip()
 
     record = MediaFile(
         id=media_id,
@@ -164,20 +237,23 @@ def mount_local_directory(
     license_status: str = "unverified",
     license_holder: str | None = None,
     license_expires_at: str | None = None,
+    source_tag: str | None = None,
+    project_id: str | None = None,
     deduplicate: bool = True,
 ) -> dict[str, Any]:
-    """批量零拷贝挂载整个客户素材文件夹（自动过滤不支持后缀并统计去重数）。"""
+    """批量零拷贝挂载整个客户素材文件夹（自然排序优先保留无副本后缀原名 + 自动入库体检 + 区分新增与重复）。"""
     root_dir = Path(raw_dir).expanduser().resolve()
     if not root_dir.exists() or not root_dir.is_dir():
         raise NotFoundError("本地素材目录", str(root_dir))
 
     iterator = root_dir.rglob("*") if recursive else root_dir.iterdir()
+    effective_tag = (source_tag or root_dir.name).strip()
     mounted: list[MediaFile] = []
     dedup_count = 0
     skipped: list[str] = []
     failed: list[dict[str, str]] = []
 
-    for entry in sorted(iterator):
+    for entry in sorted(iterator, key=_natural_dedup_sort_key):
         if not entry.is_file():
             continue
         if entry.suffix.lower() not in EXTENSION_TO_MIME:
@@ -191,6 +267,8 @@ def mount_local_directory(
                 license_status=license_status,
                 license_holder=license_holder,
                 license_expires_at=license_expires_at,
+                source_tag=effective_tag,
+                project_id=project_id,
                 deduplicate=deduplicate,
             )
             mounted.append(res.media)
@@ -199,9 +277,11 @@ def mount_local_directory(
         except Exception as exc:
             failed.append({"file": str(entry), "error": str(exc)})
 
+    newly_mounted = max(0, len(mounted) - dedup_count)
     return {
         "directory": str(root_dir),
         "mounted_count": len(mounted),
+        "newly_mounted_count": newly_mounted,
         "deduplicated_count": dedup_count,
         "skipped_count": len(skipped),
         "failed_count": len(failed),

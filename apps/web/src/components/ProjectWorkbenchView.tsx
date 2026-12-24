@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -89,6 +89,7 @@ interface ProjectWorkbenchViewProps {
   onNavigateMedia: () => void;
   onNavigateOrders: () => void;
   onNavigateJobs: () => void;
+  onStepChange?: (step: StepId) => void;
   onRefreshAll: () => Promise<void>;
   onNotify: (msg: string, tone?: "info" | "ok" | "error") => void;
 }
@@ -114,6 +115,7 @@ export function ProjectWorkbenchView({
   onNavigateMedia,
   onNavigateOrders,
   onNavigateJobs,
+  onStepChange,
   onRefreshAll,
   onNotify,
 }: ProjectWorkbenchViewProps) {
@@ -126,6 +128,7 @@ export function ProjectWorkbenchView({
   );
   const [rightOpen, setRightOpen] = useState(true);
   const [rightTab, setRightTab] = useState<"agent" | "issues" | "files">("agent");
+  const [filesScope, setFilesScope] = useState<"project" | "all">("project");
 
   // 后端实时数据
   const [bibleAssets, setBibleAssets] = useState<BibleAssetItem[]>([]);
@@ -197,6 +200,31 @@ export function ProjectWorkbenchView({
   const mediaMap = new Map(media.map((m) => [m.id, m]));
 
   // 计算每一步的真实完成进度分段（LOX 同款 5 格语义色条）
+  useEffect(() => {
+    onStepChange?.(activeStepId);
+  }, [activeStepId, onStepChange]);
+
+  const projectMedia = useMemo(() => {
+    const anchoredIds = new Set<string>();
+    for (const b of bibleAssets) {
+      for (const mid of b.anchor_media_ids || []) anchoredIds.add(mid);
+    }
+    const brandHint = project.title.split("·")[0].trim().slice(0, 4);
+    const filtered = media.filter((m) => {
+      if (anchoredIds.has(m.id)) return true;
+      if (m.abs_path.includes(project.id)) return true;
+      const metaPid = (m.metadata as Record<string, unknown> | undefined)?.project_id;
+      if (metaPid === project.id) return true;
+      if (brandHint && ((m.license_holder || "").includes(brandHint) || m.abs_path.includes(brandHint))) {
+        return true;
+      }
+      return false;
+    });
+    return filtered;
+  }, [media, bibleAssets, project.id, project.title]);
+
+  const visibleRightMedia = filesScope === "project" ? projectMedia : media;
+
   const getStepMetrics = (stepId: StepId) => {
     if (stepId === "step1") {
       return {
@@ -216,27 +244,52 @@ export function ProjectWorkbenchView({
       };
     }
     if (stepId === "step3") {
+      const audioReady = ["AUDIO_LOCKED", "ANIMATIC_REVIEW", "SHOT_PRODUCTION", "POST_COMPOSE", "QC_GATE", "CLIENT_DELIVERY"].includes(project.stage);
       return {
-        counter: project.active_plan_version_id ? "已有激活脚本" : "待策略/编剧",
-        statusText: project.active_plan_version_id ? "脚本就绪" : "可生成",
-        filled: project.active_plan_version_id ? 3 : 1,
+        counter: audioReady ? "音轨已锁长" : project.active_plan_version_id ? "已有激活脚本" : "待策略/编剧",
+        statusText: audioReady ? "已对齐" : project.active_plan_version_id ? "脚本就绪" : "可生成",
+        filled: audioReady ? 5 : project.active_plan_version_id ? 3 : 1,
         tone: project.active_plan_version_id ? ("ok" as const) : ("muted" as const),
       };
     }
     if (stepId === "step4") {
+      const hasPlan = Boolean(project.active_plan_version_id);
+      if (project.animatic_locked) {
+        return {
+          counter: "预演已锁稿",
+          statusText: "已锁稿",
+          filled: 5,
+          tone: "ok" as const,
+        };
+      }
+      if (!hasPlan) {
+        return {
+          counter: "待分镜与音轨",
+          statusText: "未就绪",
+          filled: 0,
+          tone: "muted" as const,
+        };
+      }
       return {
-        counter: project.animatic_locked ? "预演已锁稿" : "预演已就绪",
-        statusText: project.animatic_locked ? "已锁稿" : "可渲染审片",
-        filled: project.animatic_locked ? 5 : 4,
-        tone: "ok" as const,
+        counter: "可渲染预演",
+        statusText: "待锁稿",
+        filled: 3,
+        tone: "warn" as const,
       };
     }
-    const spec = SIX_PIPELINE_STEPS.find((s) => s.id === stepId)!;
+    if (stepId === "step5") {
+      return {
+        counter: project.animatic_locked ? "门禁已放行" : "待预演锁稿",
+        statusText: project.animatic_locked ? "可出镜/混音" : "已锁定",
+        filled: project.animatic_locked ? 4 : 0,
+        tone: project.animatic_locked ? ("ok" as const) : ("muted" as const),
+      };
+    }
     return {
-      counter: "接口已预留",
-      statusText: spec.statusLabel,
-      filled: 0,
-      tone: "muted" as const,
+      counter: project.animatic_locked ? "可打包交付" : "待母带合成",
+      statusText: project.animatic_locked ? "可审片/对账" : "待就绪",
+      filled: project.animatic_locked ? 3 : 0,
+      tone: project.animatic_locked ? ("ok" as const) : ("muted" as const),
     };
   };
 
@@ -518,18 +571,18 @@ export function ProjectWorkbenchView({
           <button
             type="button"
             onClick={onBackHome}
-            className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[13px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-[13px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           >
-            <BrandMark className="h-4 w-4" />
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">工作台</span>
+            <BrandMark className="h-4 w-4 shrink-0" />
+            <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden md:inline">工作台</span>
           </button>
-          <span className="text-[var(--border-strong)]">/</span>
+          <span className="shrink-0 text-[var(--border-strong)]">/</span>
           <select
             aria-label="切换当前制片项目"
             value={project.id}
             onChange={(e) => onSwitchProject(e.target.value)}
-            className="max-w-[260px] truncate border-transparent bg-transparent py-1 pr-6 text-[13.5px] font-semibold text-[var(--text-primary)] hover:border-[var(--border-subtle)] focus:border-[var(--accent)]"
+            className="min-w-0 max-w-[180px] truncate border-transparent bg-transparent py-1 pr-5 text-[13px] font-semibold text-[var(--text-primary)] hover:border-[var(--border-subtle)] focus:border-[var(--accent)] lg:max-w-[260px]"
           >
             {allProjects.map((p) => (
               <option key={p.id} value={p.id} className="bg-[#121317] text-[var(--text-primary)]">
@@ -540,11 +593,11 @@ export function ProjectWorkbenchView({
         </div>
 
         {/* 中央双模切换（LOX 标志性 流程 / 全片总览） */}
-        <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[#0b0c0e] p-0.5 text-[13px]">
+        <div className="inline-flex shrink-0 rounded-lg border border-[var(--border-subtle)] bg-[#0b0c0e] p-0.5 text-[12.5px]">
           <button
             type="button"
             onClick={() => setViewMode("flow")}
-            className={`rounded-md px-3 py-1 font-medium transition-colors ${
+            className={`whitespace-nowrap rounded-md px-2.5 py-1 font-medium transition-colors ${
               viewMode === "flow"
                 ? "bg-[var(--accent-surface)] text-[var(--accent-bright)]"
                 : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -555,7 +608,7 @@ export function ProjectWorkbenchView({
           <button
             type="button"
             onClick={() => setViewMode("canvas")}
-            className={`rounded-md px-3 py-1 font-medium transition-colors ${
+            className={`whitespace-nowrap rounded-md px-2.5 py-1 font-medium transition-colors ${
               viewMode === "canvas"
                 ? "bg-[var(--accent-surface)] text-[var(--accent-bright)]"
                 : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -565,7 +618,7 @@ export function ProjectWorkbenchView({
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {/* 双轨制片模式开关（精品 6 步 vs 批量圣经直出 / 逐步确认 vs 智能托管） */}
           <div className="hidden items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[#0b0c0e] p-0.5 text-[11.5px] xl:inline-flex">
             <button
@@ -634,9 +687,9 @@ export function ProjectWorkbenchView({
           <button
             type="button"
             onClick={onOpenFileDrawer}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-[12.5px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface)] px-2.5 py-1 text-[12.5px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]"
           >
-            <FolderOpen className="h-3.5 w-3.5 text-[var(--accent)]" />
+            <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
             存/调文件
           </button>
           <button
@@ -1448,7 +1501,10 @@ export function ProjectWorkbenchView({
                     id: "issues" as const,
                     label: `门禁 (${gateChecks.filter((g) => g.state !== "met").length})`,
                   },
-                  { id: "files" as const, label: `文件 (${media.length})` },
+                  {
+                    id: "files" as const,
+                    label: `文件 (${projectMedia.length})`,
+                  },
                 ].map((t) => (
                   <button
                     key={t.id}
@@ -1569,36 +1625,66 @@ export function ProjectWorkbenchView({
                   <button
                     type="button"
                     onClick={onOpenFileDrawer}
-                    className="mb-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-surface)] py-2 text-[12.5px] font-medium text-[var(--accent-bright)]"
+                    className="mb-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--accent-border)] bg-[var(--accent-surface)] py-2 text-[12.5px] font-medium text-[var(--accent-bright)]"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     存入新文件 / 零拷贝挂载
                   </button>
+                  <div className="mb-2.5 grid grid-cols-2 gap-1 rounded-lg border border-[var(--border-subtle)] bg-[#0b0c0e] p-0.5 text-[11.5px]">
+                    <button
+                      type="button"
+                      onClick={() => setFilesScope("project")}
+                      className={`rounded-md py-1 font-medium transition-colors ${
+                        filesScope === "project"
+                          ? "bg-[var(--accent-surface)] text-[var(--accent-bright)]"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      本项目 ({projectMedia.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFilesScope("all")}
+                      className={`rounded-md py-1 font-medium transition-colors ${
+                        filesScope === "all"
+                          ? "bg-[var(--accent-surface)] text-[var(--accent-bright)]"
+                          : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      全库 ({media.length})
+                    </button>
+                  </div>
                   <div className="flex-1 space-y-2 overflow-y-auto">
-                    {media.map((m) => (
-                      <div
-                        key={m.id}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 text-[12.5px]"
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate font-medium text-[var(--text-primary)]">{m.original_name}</div>
-                          <div className="tabular text-[11.5px] text-[var(--text-muted)]">
-                            {formatBytes(m.size_bytes)} · {LICENSE_LABELS[m.license_status].slice(0, 4)}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(m.id).catch(() => {});
-                            onNotify(`已复制素材 ID「${m.original_name}」`, "info");
-                          }}
-                          className="shrink-0 rounded border border-[var(--border-strong)] p-1.5 text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--accent-bright)]"
-                          title="复制素材 ID 调用"
-                        >
-                          <Copy className="h-3 w-3" />
-                        </button>
+                    {visibleRightMedia.length === 0 ? (
+                      <div className="rounded-lg border border-dashed border-[var(--border-subtle)] p-3 text-center text-[12px] text-[var(--text-muted)]">
+                        当前项目暂无已关联文件，可点击上方挂载或切换至「全库」调用。
                       </div>
-                    ))}
+                    ) : (
+                      visibleRightMedia.map((m) => (
+                        <div
+                          key={m.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2 text-[12.5px]"
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate font-medium text-[var(--text-primary)]">{m.original_name}</div>
+                            <div className="tabular text-[11.5px] text-[var(--text-muted)]">
+                              {formatBytes(m.size_bytes)} · {LICENSE_LABELS[m.license_status].slice(0, 4)}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(m.id).catch(() => {});
+                              onNotify(`已复制素材 ID「${m.original_name}」`, "info");
+                            }}
+                            className="shrink-0 rounded border border-[var(--border-strong)] p-1.5 text-[var(--text-muted)] hover:border-[var(--accent)] hover:text-[var(--accent-bright)]"
+                            title="复制素材 ID 调用"
+                          >
+                            <Copy className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))
+                    )}
                   </div>
                 </div>
               )}

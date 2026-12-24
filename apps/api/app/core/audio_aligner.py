@@ -224,46 +224,93 @@ def build_audio_locked_atomic_shots(
     """
     total_ms = max(1500, int(audio_duration_ms))
 
-    # 计算黄金原子镜数量：均镜 ~2.8s–3.2s，严格保证 1500*N <= total_ms <= 5000*N
-    ideal_count = max(1, int(round(total_ms / 3000.0)))
-    while ideal_count * 5000 < total_ms:
-        ideal_count += 1
-    while ideal_count > 1 and ideal_count * 1500 > total_ms:
-        ideal_count -= 1
+    # AIVS 2.1 语义完整优先切镜算法：
+    # 优先以真实完整句尾为镜头边界（仅对 >5000ms 超长句按逗号拆分、对 <1500ms 短句与邻句合并），
+    # 彻底消除“为了凑平均 3 秒镜数而拦腰劈断中文词组”的硬切缺陷！
+    sentence_boundaries: list[int] = [0]
+    if aligned_sentences and len(aligned_sentences) >= 2:
+        raw_cuts: list[int] = [0]
+        for s in aligned_sentences:
+            s_start = raw_cuts[-1]
+            s_end = s.end_ms
+            seg_dur = s_end - s_start
+            if seg_dur > 5000:
+                # 超长句优先在内部逗号/分号气口拆分，确保单镜 <= 5000ms
+                inner_clauses = [
+                    w.end_ms
+                    for w in aligned_words
+                    if s_start + 1500 <= w.end_ms <= s_end - 1500
+                    and w.word
+                    and w.word[-1] in "，、；,;:："
+                ]
+                cur = s_start
+                while s_end - cur > 5000:
+                    target_mid = cur + min(4200, (s_end - cur) // 2)
+                    cands = [c for c in inner_clauses if cur + 1500 <= c <= min(cur + 5000, s_end - 1500)]
+                    if cands:
+                        nxt = min(cands, key=lambda c: abs(c - target_mid))
+                    else:
+                        wc = [w.end_ms for w in aligned_words if cur + 1500 <= w.end_ms <= min(cur + 5000, s_end - 1500)]
+                        nxt = min(wc, key=lambda c: abs(c - target_mid)) if wc else min(cur + 3500, s_end - 1500)
+                    raw_cuts.append(nxt)
+                    cur = nxt
+            raw_cuts.append(s_end)
+        # 合并过短片段 (< 1500ms)
+        merged_cuts: list[int] = [0]
+        for c in raw_cuts[1:]:
+            if c - merged_cuts[-1] < 1500 and c < total_ms:
+                continue
+            if total_ms - c < 1500 and c < total_ms:
+                continue
+            merged_cuts.append(c)
+        if merged_cuts[-1] != total_ms:
+            merged_cuts.append(total_ms)
+        # 校验所有相邻段严格满足 1500ms <= dur <= 5000ms
+        if len(merged_cuts) >= 2 and all(
+            1500 <= (merged_cuts[k + 1] - merged_cuts[k]) <= 5000
+            for k in range(len(merged_cuts) - 1)
+        ):
+            sentence_boundaries = merged_cuts
 
-    # 优先贴近真实句尾（。！？）与子句停顿（，、；：）切分镜头，严禁硬按等长腰斩中文词组
-    sentence_ends = [s.end_ms for s in aligned_sentences if 1500 <= s.end_ms <= total_ms - 1500]
-    clause_ends = [
-        w.end_ms
-        for w in aligned_words
-        if w.word and w.word[-1] in "，、；,;:：。！？!?" and 1500 <= w.end_ms <= total_ms - 1500
-    ]
+    if len(sentence_boundaries) >= 2:
+        boundaries = sentence_boundaries
+    else:
+        # 兜底：当音频无明显句界时按 3s 节奏吸附句尾/逗号/词尾
+        ideal_count = max(1, int(round(total_ms / 3000.0)))
+        while ideal_count * 5000 < total_ms:
+            ideal_count += 1
+        while ideal_count > 1 and ideal_count * 1500 > total_ms:
+            ideal_count -= 1
 
-    boundaries: list[int] = [0]
-    cursor = 0
-    for idx in range(ideal_count - 1):
-        remaining_shots = ideal_count - 1 - idx
-        min_allowed = max(cursor + 1500, total_ms - remaining_shots * 5000)
-        max_allowed = min(cursor + 5000, total_ms - remaining_shots * 1500)
-        ideal_cut = int(round(cursor + (total_ms - cursor) / (remaining_shots + 1)))
-        ideal_cut = max(min_allowed, min(max_allowed, ideal_cut))
+        sentence_ends = [s.end_ms for s in aligned_sentences if 1500 <= s.end_ms <= total_ms - 1500]
+        clause_ends = [
+            w.end_ms
+            for w in aligned_words
+            if w.word and w.word[-1] in "，、；,;:：。！？!?" and 1500 <= w.end_ms <= total_ms - 1500
+        ]
 
-        # 1) 优先吸附完整句尾（在合法 1.5s–5.0s 窗口内 ±1600ms）
-        sent_cands = [c for c in sentence_ends if min_allowed <= c <= max_allowed and abs(c - ideal_cut) <= 1600]
-        if sent_cands:
-            chosen_cut = min(sent_cands, key=lambda c: abs(c - ideal_cut))
-        else:
-            # 2) 次优吸附逗号/分号子句气口（在合法 1.5s–5.0s 窗口内 ±1600ms，严防腰斩词语）
-            clause_cands = [c for c in clause_ends if min_allowed <= c <= max_allowed and abs(c - ideal_cut) <= 1600]
-            if clause_cands:
-                chosen_cut = min(clause_cands, key=lambda c: abs(c - ideal_cut))
+        boundaries = [0]
+        cursor = 0
+        for idx in range(ideal_count - 1):
+            remaining_shots = ideal_count - 1 - idx
+            min_allowed = max(cursor + 1500, total_ms - remaining_shots * 5000)
+            max_allowed = min(cursor + 5000, total_ms - remaining_shots * 1500)
+            ideal_cut = int(round(cursor + (total_ms - cursor) / (remaining_shots + 1)))
+            ideal_cut = max(min_allowed, min(max_allowed, ideal_cut))
+
+            sent_cands = [c for c in sentence_ends if min_allowed <= c <= max_allowed and abs(c - ideal_cut) <= 1600]
+            if sent_cands:
+                chosen_cut = min(sent_cands, key=lambda c: abs(c - ideal_cut))
             else:
-                # 3) 兜底吸附到最近的完整词尾，避免落在单字/英文词正中
-                word_cands = [w.end_ms for w in aligned_words if min_allowed <= w.end_ms <= max_allowed and abs(w.end_ms - ideal_cut) <= 450]
-                chosen_cut = min(word_cands, key=lambda c: abs(c - ideal_cut)) if word_cands else ideal_cut
-        boundaries.append(chosen_cut)
-        cursor = chosen_cut
-    boundaries.append(total_ms)
+                clause_cands = [c for c in clause_ends if min_allowed <= c <= max_allowed and abs(c - ideal_cut) <= 1600]
+                if clause_cands:
+                    chosen_cut = min(clause_cands, key=lambda c: abs(c - ideal_cut))
+                else:
+                    word_cands = [w.end_ms for w in aligned_words if min_allowed <= w.end_ms <= max_allowed and abs(w.end_ms - ideal_cut) <= 450]
+                    chosen_cut = min(word_cands, key=lambda c: abs(c - ideal_cut)) if word_cands else ideal_cut
+            boundaries.append(chosen_cut)
+            cursor = chosen_cut
+        boundaries.append(total_ms)
 
     # 资产绑定与景别轮换
     product_ids = [aid for aid, a in bible_map.items() if a["asset_type"] == "product"]
@@ -520,6 +567,7 @@ async def execute_audio_lock_pipeline(
         blueprint_type=project.blueprint_type,
         target_duration_ms=audio_duration_ms,
         bible_assets_by_id=bible_map,
+        project_target_duration_ms=project.target_duration_ms,
     )
 
     shots_total = sum(s.duration_ms for s in saved_shots)
@@ -547,6 +595,10 @@ async def execute_audio_lock_pipeline(
     plan_version.audio_master_media_id = voice_media.id
     plan_version.whisper_alignment_json = payload.model_dump_json()
     db.add(plan_version)
+    if project.stage == "SCRIPT_APPROVED":
+        project.stage = "AUDIO_LOCKED"
+        project.updated_at = utc_now_iso()
+        db.add(project)
     db.commit()
     db.refresh(plan_version)
 
@@ -632,6 +684,7 @@ def _recompute_sequence_and_lint(
         blueprint_type=project.blueprint_type,
         target_duration_ms=target_ms,
         bible_assets_by_id=bible_map,
+        project_target_duration_ms=project.target_duration_ms,
     )
     issues_by_idx: dict[int, list[dict[str, Any]]] = {}
     for iss in report.issues:
@@ -721,6 +774,15 @@ def update_atomic_shot(
         shot.duration_ms = max(500, min(10000, int(updates["duration_ms"])))
     if updates.get("bible_asset_ids") is not None:
         shot.bible_asset_ids_json = json.dumps([str(x) for x in updates["bible_asset_ids"]], ensure_ascii=False)
+    if "keyframe_media_id" in updates and updates["keyframe_media_id"] is not None:
+        kf_id = str(updates["keyframe_media_id"]).strip()
+        if kf_id:
+            mf = db.get(MediaFile, kf_id)
+            if not mf:
+                raise NotFoundError("镜头关键帧素材", kf_id)
+            shot.keyframe_media_id = mf.id
+        else:
+            shot.keyframe_media_id = None
     # 视觉或时长改动后清空旧方言以便重新编译最新方言
     shot.model_prompts_json = "{}"
     db.add(shot)

@@ -468,8 +468,11 @@ def run_multi_take_generation_pipeline(
         )
         duration_s = max(1.5, min(10.0, shot.duration_ms / 1000.0))
         shot_order = shot.order_index
+        shot_motion = (shot.camera_motion or "").strip()
         video_cfg = provider_gateway.registry.get_slot_config("video")
         compiled_prompt = _pick_dialect_prompt(shot, video_cfg.provider, custom_prompt)
+        if shot_motion and "[camera_motion=" not in compiled_prompt:
+            compiled_prompt = f"[camera_motion={shot_motion}] {compiled_prompt}"
 
     out_dir = (settings.resolved_storage_dir / "renders" / "takes" / project_id / shot_id).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -985,17 +985,26 @@ class MockVideoAdapter(VideoAdapter):
 
             if valid_first:
                 from PIL import Image, ImageEnhance
+                from app.core.cinema_camera import (
+                    compute_affine_matrix,
+                    detect_best_h264_encoder,
+                    extract_camera_motion_from_prompt,
+                    prepare_cinematic_source,
+                )
 
                 n_frames = max(24, int(round(safe_dur * fps)))
                 ss_w, ss_h = width * 2, height * 2
+                motion_hint = extract_camera_motion_from_prompt(prompt)
                 with Image.open(valid_first) as raw_f:
-                    im_first = _prepare_canvas_preserve_subject(raw_f, ss_w, ss_h)
+                    im_first, cam_mode = prepare_cinematic_source(raw_f, motion=motion_hint, ss_w=ss_w, ss_h=ss_h)
                 im_last = None
                 if valid_last:
                     with Image.open(valid_last) as raw_l:
-                        im_last = _prepare_canvas_preserve_subject(raw_l, ss_w, ss_h)
+                        im_last, _ = prepare_cinematic_source(raw_l, motion=motion_hint, ss_w=ss_w, ss_h=ss_h)
+                        if im_last.size != im_first.size:
+                            im_last = im_last.resize(im_first.size, Image.Resampling.LANCZOS)
 
-                # 4 种差异化 Take 运镜 + 影调风格，让盲选池每路 Take 肉眼可辨差异
+                # 4 种差异化 Take 影调风格，保持主运镜一致的同时让盲选池肉眼可辨细微影调层次
                 contrast_shifts = [1.02, 1.09, 0.98, 1.12]
                 bright_shifts = [1.00, 1.04, 0.96, 1.03]
                 c_mul = contrast_shifts[variant_idx]
@@ -1009,45 +1018,46 @@ class MockVideoAdapter(VideoAdapter):
                     if im_last is not None:
                         im_last = ImageEnhance.Brightness(im_last).enhance(b_mul)
 
+                enc_name = detect_best_h264_encoder(ffmpeg)
+                enc_args = (
+                    ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "20", "-bf", "0", "-g", str(fps)]
+                    if enc_name == "h264_nvenc"
+                    else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-bf", "0", "-g", str(fps)]
+                )
                 cmd = [
                     ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
                     "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
                     "-s", f"{width}x{height}", "-r", str(fps), "-i", "pipe:0",
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+                    *enc_args,
                     "-pix_fmt", "yuv420p", "-movflags", "+faststart",
                     str(target),
                 ]
+                src_w, src_h = im_first.size
                 proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
                 assert proc.stdin is not None
                 try:
                     denom = float(max(1, n_frames - 1))
                     for fi in range(n_frames):
                         t = fi / denom
-                        s = 0.70 * t + 0.30 * (0.5 - 0.5 * math.cos(math.pi * t))
-                        if variant_idx == 0:
-                            z, cx, cy = 1.00 + 0.09 * s, 0.50, 0.50
-                        elif variant_idx == 1:
-                            z, cx, cy = 1.09, 0.455 + 0.09 * s, 0.50
-                        elif variant_idx == 2:
-                            z, cx, cy = 1.09 - 0.08 * s, 0.52 - 0.04 * s, 0.48 + 0.04 * s
-                        else:
-                            z, cx, cy = 1.03 + 0.07 * s, 0.47 + 0.06 * s, 0.52 - 0.04 * s
-
-                        crop_w = ss_w / z
-                        crop_h = ss_h / z
-                        x0 = max(0.0, min(ss_w - crop_w, ss_w * cx - crop_w * 0.5))
-                        y0 = max(0.0, min(ss_h - crop_h, ss_h * cy - crop_h * 0.5))
-                        matrix = (crop_w / float(width), 0.0, x0, 0.0, crop_h / float(height), y0)
+                        matrix = compute_affine_matrix(
+                            mode=cam_mode,
+                            src_w=src_w,
+                            src_h=src_h,
+                            out_w=width,
+                            out_h=height,
+                            t=t,
+                            variant_offset=variant_idx,
+                        )
                         f_frame = im_first.transform((width, height), Image.Transform.AFFINE, matrix, resample=Image.Resampling.BICUBIC)
                         if im_last is not None:
-                            # 首尾帧平滑过渡（前 25% 锁定首帧，中段 50% 丝滑过渡，后 25% 落稳尾帧）
+                            s = 0.70 * t + 0.30 * (0.5 - 0.5 * math.cos(math.pi * t))
                             alpha = max(0.0, min(1.0, (s - 0.22) / 0.56))
                             if alpha > 0.001:
                                 l_frame = im_last.transform((width, height), Image.Transform.AFFINE, matrix, resample=Image.Resampling.BICUBIC)
                                 f_frame = Image.blend(f_frame, l_frame, alpha)
                         proc.stdin.write(f_frame.tobytes())
                     proc.stdin.close()
-                    proc.wait(timeout=45)
+                    proc.wait(timeout=60)
                 finally:
                     if proc.poll() is None:
                         proc.kill()

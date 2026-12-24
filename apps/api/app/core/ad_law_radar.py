@@ -70,7 +70,7 @@ _AD_LAW_RULES: tuple[_RulePattern, ...] = (
     ),
     # 2. 极限绝对化用语（《广告法》第九条）
     _RulePattern(
-        pattern=re.compile(r"全网第一|全网销量第一|销量第一|行业第一|世界第一|全球第一|全国第一|第一品牌|NO\.?\s*1", re.IGNORECASE),
+        pattern=re.compile(r"全网第一|全城第一|全市第一|全省第一|全区第一|本地第一|全网销量第一|销量第一|行业第一|世界第一|全球第一|全国第一|第一品牌|NO\.?\s*1", re.IGNORECASE),
         category="extreme_superlative",
         category_label="极限绝对化用语",
         severity="ERROR",

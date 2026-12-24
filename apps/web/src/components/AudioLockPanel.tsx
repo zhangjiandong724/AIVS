@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   CheckCircle2,
@@ -8,6 +8,9 @@ import {
   Loader2,
   Mic,
   Music,
+  Pause,
+  Play,
+  RotateCcw,
   ShieldAlert,
   Sparkles,
   Volume2,
@@ -33,6 +36,137 @@ const VOICE_PRESETS = [
   { id: "zh_founder_storyteller", label: "主理人温暖独白声（生活方式共鸣）" },
   { id: "zh_energetic_promo", label: "高能节奏带货男声（短视频强转化）" },
 ] as const;
+
+function EmeraldAudioTrackPlayer({
+  src,
+  durationMsFallback,
+}: {
+  src?: string;
+  durationMsFallback: number;
+}) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [curSec, setCurSec] = useState(0);
+  const [durSec, setDurSec] = useState(Math.max(0.1, durationMsFallback / 1000));
+
+  useEffect(() => {
+    setDurSec(Math.max(0.1, durationMsFallback / 1000));
+    setCurSec(0);
+    setPlaying(false);
+  }, [src, durationMsFallback]);
+
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const a = audioRef.current;
+      if (a && !a.paused) {
+        setCurSec(a.currentTime || 0);
+        if (Number.isFinite(a.duration) && a.duration > 0) setDurSec(a.duration);
+        raf = requestAnimationFrame(tick);
+      }
+    };
+    if (playing) raf = requestAnimationFrame(tick);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [playing]);
+
+  const togglePlay = () => {
+    const a = audioRef.current;
+    if (!a || !src) return;
+    if (a.paused) {
+      void a.play();
+    } else {
+      a.pause();
+    }
+  };
+
+  const seekToRatio = (ratio: number) => {
+    const a = audioRef.current;
+    if (!a) return;
+    const target = Math.max(0, Math.min(durSec, durSec * ratio));
+    a.currentTime = target;
+    setCurSec(target);
+  };
+
+  const pct = Math.max(0, Math.min(100, (curSec / Math.max(0.1, durSec)) * 100));
+  const fmt = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    const ms = Math.floor((sec - Math.floor(sec)) * 10);
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${ms}`;
+  };
+
+  return (
+    <div className="space-y-2">
+      <audio
+        ref={audioRef}
+        preload="metadata"
+        src={src}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => {
+          setPlaying(false);
+          setCurSec(durSec);
+        }}
+        onLoadedMetadata={(e) => {
+          const d = e.currentTarget.duration;
+          if (Number.isFinite(d) && d > 0) setDurSec(d);
+        }}
+      />
+      <div className="flex items-center gap-2.5">
+        <button
+          type="button"
+          onClick={togglePlay}
+          className="btn-mercury inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
+          title={playing ? "暂停" : "播放主配音"}
+        >
+          {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="ml-0.5 h-3.5 w-3.5" />}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (audioRef.current) {
+              audioRef.current.pause();
+              audioRef.current.currentTime = 0;
+            }
+            setPlaying(false);
+            setCurSec(0);
+          }}
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-white/[0.03] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          title="归零"
+        >
+          <RotateCcw className="h-3 w-3" />
+        </button>
+        <div
+          role="slider"
+          aria-label="主配音时间轴进度"
+          aria-valuemin={0}
+          aria-valuemax={Math.round(durSec * 1000)}
+          aria-valuenow={Math.round(curSec * 1000)}
+          tabIndex={0}
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            seekToRatio((e.clientX - rect.left) / Math.max(1, rect.width));
+          }}
+          className="relative h-2.5 flex-1 cursor-pointer overflow-hidden rounded-full bg-white/10"
+        >
+          <div
+            className="h-full rounded-full"
+            style={{
+              width: `${pct}%`,
+              background: "linear-gradient(90deg, #10B981 0%, #34D399 100%)",
+              boxShadow: "0 0 10px rgba(16,185,129,0.55)",
+            }}
+          />
+        </div>
+        <span className="tabular shrink-0 font-mono text-[11px] text-emerald-300">
+          {fmt(curSec)} / {fmt(durSec)}
+        </span>
+      </div>
+    </div>
+  );
+}
 
 export function AudioLockPanel({
   project,
@@ -374,14 +508,12 @@ export function AudioLockPanel({
             <div className="grid grid-cols-1 gap-3 @xl:grid-cols-2">
               <div className="rounded-xl border border-[var(--border-subtle)] bg-[#0b0c10] p-3.5">
                 <div className="mb-2 flex items-center justify-between text-[12px]">
-                  <span className="font-semibold text-[var(--text-primary)]">A1 · 主配音音轨（HTTP Range 206）</span>
+                  <span className="font-semibold text-[var(--text-primary)]">A1 · 主配音音轨（60fps 翡翠绿时间轴）</span>
                   <span className="truncate text-[var(--text-muted)]">{alignment.audio_master_name}</span>
                 </div>
-                <audio
-                  controls
-                  preload="metadata"
+                <EmeraldAudioTrackPlayer
                   src={mediaAbsoluteUrl(alignment.audio_stream_url) ?? undefined}
-                  className="h-9 w-full"
+                  durationMsFallback={alignment.audio_duration_ms}
                 />
               </div>
 
@@ -393,11 +525,9 @@ export function AudioLockPanel({
                   </span>
                 </div>
                 {alignment.bgm ? (
-                  <audio
-                    controls
-                    preload="metadata"
+                  <EmeraldAudioTrackPlayer
                     src={mediaAbsoluteUrl(alignment.bgm.stream_url) ?? undefined}
-                    className="h-9 w-full"
+                    durationMsFallback={alignment.bgm.duration_ms || alignment.audio_duration_ms}
                   />
                 ) : (
                   <div className="flex h-9 items-center text-[12px] text-[var(--text-muted)]">

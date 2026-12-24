@@ -672,61 +672,61 @@ export function AnimaticStudioPanel({
                   className="h-full w-full object-cover"
                 />
 
-                {/* 精准同步字幕（严格定位在当前平台黄金字幕建议区 Y 中心） */}
-                {activeCue?.text && (
-                  <div
-                    className="pointer-events-none absolute left-[6%] right-[18%] flex justify-center text-center"
-                    style={{
-                      top: `${((currentSafeSpec.subtitle_y_start + currentSafeSpec.subtitle_y_end) / 2) * 100}%`,
-                      transform: "translateY(-50%)",
-                    }}
-                  >
-                    <span className="rounded-lg bg-black/75 px-2.5 py-1 text-[12.5px] font-semibold leading-snug text-white shadow-lg backdrop-blur-sm">
-                      {activeCue.text}
-                    </span>
-                  </div>
-                )}
-
-                {/* Safe Zone 四周红框禁区与绿色黄金字幕区（底部留 48px 给原生播放控制条不遮挡点击） */}
-                {showSafeZone && (
-                  <div className="pointer-events-none absolute inset-x-0 bottom-[48px] top-0">
+                {/* Safe Zone 四周红框禁区、绿色黄金字幕区与严格同坐标系的同步字幕（底部留 48px 给原生播放控制条） */}
+                <div className="pointer-events-none absolute inset-x-0 bottom-[48px] top-0">
+                  {activeCue?.text && (
                     <div
-                      className="absolute left-0 right-0 top-0 border-b border-dashed border-red-400/70 bg-red-500/20"
-                      style={{ height: `${currentSafeSpec.top_blocked_end * 100}%` }}
-                    >
-                      <span className="absolute bottom-1 left-2 text-[9px] font-medium text-red-200">
-                        顶部禁区 {Math.round(currentSafeSpec.top_blocked_end * 100)}%
-                      </span>
-                    </div>
-                    <div
-                      className="absolute bottom-0 left-0 right-0 border-t border-dashed border-red-400/70 bg-red-500/20"
-                      style={{ height: `${(1 - currentSafeSpec.bottom_blocked_start) * 100}%` }}
-                    >
-                      <span className="absolute left-2 top-1 text-[9px] font-medium text-red-200">
-                        底部文案遮挡区
-                      </span>
-                    </div>
-                    <div
-                      className="absolute bottom-0 right-0 top-0 border-l border-dashed border-red-400/70 bg-red-500/20"
-                      style={{ width: `${(1 - currentSafeSpec.right_blocked_start) * 100}%` }}
-                    >
-                      <span className="absolute right-1 top-1/2 -translate-y-1/2 text-[9px] font-medium text-red-200 [writing-mode:vertical-rl]">
-                        互动点赞禁区
-                      </span>
-                    </div>
-                    <div
-                      className="absolute left-[5%] right-[17%] border border-dashed border-emerald-400/80 bg-emerald-400/10"
+                      className="pointer-events-none absolute left-[6%] right-[18%] z-10 flex justify-center text-center"
                       style={{
-                        top: `${currentSafeSpec.subtitle_y_start * 100}%`,
-                        height: `${(currentSafeSpec.subtitle_y_end - currentSafeSpec.subtitle_y_start) * 100}%`,
+                        top: `${((currentSafeSpec.subtitle_y_start + currentSafeSpec.subtitle_y_end) / 2) * 100}%`,
+                        transform: "translateY(-50%)",
                       }}
                     >
-                      <span className="absolute -top-3.5 left-1 text-[9px] font-semibold text-emerald-300">
-                        黄金字幕安全区
+                      <span className="rounded-lg bg-black/80 px-2.5 py-1 text-[12px] font-semibold leading-snug text-white shadow-lg backdrop-blur-sm">
+                        {activeCue.text}
                       </span>
                     </div>
-                  </div>
-                )}
+                  )}
+                  {showSafeZone && (
+                    <>
+                      <div
+                        className="absolute left-0 right-0 top-0 border-b border-dashed border-red-400/70 bg-red-500/20"
+                        style={{ height: `${currentSafeSpec.top_blocked_end * 100}%` }}
+                      >
+                        <span className="absolute bottom-1 left-2 text-[9px] font-medium text-red-200">
+                          顶部禁区 {Math.round(currentSafeSpec.top_blocked_end * 100)}%
+                        </span>
+                      </div>
+                      <div
+                        className="absolute bottom-0 left-0 right-0 border-t border-dashed border-red-400/70 bg-red-500/20"
+                        style={{ height: `${(1 - currentSafeSpec.bottom_blocked_start) * 100}%` }}
+                      >
+                        <span className="absolute left-2 top-1 text-[9px] font-medium text-red-200">
+                          底部文案遮挡区
+                        </span>
+                      </div>
+                      <div
+                        className="absolute bottom-0 right-0 top-0 border-l border-dashed border-red-400/70 bg-red-500/20"
+                        style={{ width: `${(1 - currentSafeSpec.right_blocked_start) * 100}%` }}
+                      >
+                        <span className="absolute right-1 top-1/2 -translate-y-1/2 text-[9px] font-medium text-red-200 [writing-mode:vertical-rl]">
+                          互动点赞禁区
+                        </span>
+                      </div>
+                      <div
+                        className="absolute left-[5%] right-[17%] border border-dashed border-emerald-400/80 bg-emerald-400/10"
+                        style={{
+                          top: `${currentSafeSpec.subtitle_y_start * 100}%`,
+                          height: `${(currentSafeSpec.subtitle_y_end - currentSafeSpec.subtitle_y_start) * 100}%`,
+                        }}
+                      >
+                        <span className="absolute -top-3.5 left-1 text-[9px] font-semibold text-emerald-300">
+                          黄金字幕安全区
+                        </span>
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
 
               {/* 右侧当前帧镜头情报 + 实时人声电平表 + 关键帧点播跳转列表 */}

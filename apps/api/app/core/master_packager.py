@@ -367,45 +367,86 @@ def build_shot_packaging_overlay(
             fill=(*template.text_rgb, 255),
         )
 
-    # 2. V2 品牌定格尾版 Packshot
+    # 2. V2 品牌定格尾版 Packshot（AIVS 2.1：支持长门店地址/营业时间自动双行居中排版 + 动态字号，彻底杜绝字符截断）
     if template.show_packshot and is_packshot:
-        title_font = _load_cjk_font(max(34, int(short_edge * 0.052)), bold=True)
-        sub_font = _load_cjk_font(max(22, int(short_edge * 0.028)), bold=False)
-        clean_title = project_title.split("·")[0].strip()[:18]
-        clean_sub = (brand_tagline or "AIVS 2.0 商业影棚级出品").strip()[:28]
+        title_font = _load_cjk_font(max(34, int(short_edge * 0.050)), bold=True)
+        clean_title = project_title.split("·")[0].strip()[:22]
+        raw_sub = (brand_tagline or "AIVS 2.1 商业影棚级出品").strip()[:80]
+        # 若副标题以品牌名开头重复（如“南运春天台球俱乐部 · 格林大厦...”），智能去重让地址与营业时间更醒目
+        if raw_sub.startswith(clean_title):
+            trimmed = raw_sub[len(clean_title) :].lstrip(" ·|｜-—")
+            if trimmed:
+                raw_sub = trimmed
 
-        panel_w = int(width * (0.82 if is_portrait else 0.56))
-        panel_h = int(short_edge * 0.24)
+        panel_w = int(width * (0.86 if is_portrait else 0.62))
+        max_sub_w = int(panel_w * 0.88)
+        sub_font_size = max(20, int(short_edge * 0.027))
+        sub_font = _load_cjk_font(sub_font_size, bold=False)
+
+        # 优先按中文间隔号 · 分段，超出宽度再走像素级自动换行，最多 2 行完整呈现
+        sub_lines: list[str] = []
+        if draw.textbbox((0, 0), raw_sub, font=sub_font)[2] <= max_sub_w:
+            sub_lines = [raw_sub]
+        else:
+            parts = [p.strip() for p in raw_sub.split("·") if p.strip()]
+            if len(parts) >= 2:
+                # 尝试按语义分成均衡两行
+                mid = (len(parts) + 1) // 2
+                cand_l1 = " · ".join(parts[:mid])
+                cand_l2 = " · ".join(parts[mid:])
+                sub_lines = [cand_l1, cand_l2]
+            else:
+                sub_lines = _wrap_text(draw, raw_sub, sub_font, max_sub_w)[:2]
+            # 若任意一行仍超出 max_sub_w，则自适应缩小字号确保 100% 不溢出不截断
+            while sub_font_size > 15 and any(
+                draw.textbbox((0, 0), ln, font=sub_font)[2] > max_sub_w for ln in sub_lines
+            ):
+                sub_font_size -= 2
+                sub_font = _load_cjk_font(sub_font_size, bold=False)
+
+        tb1 = draw.textbbox((0, 0), clean_title, font=title_font)
+        title_h = tb1[3] - tb1[1]
+        sub_line_heights = [draw.textbbox((0, 0), ln, font=sub_font)[3] - draw.textbbox((0, 0), ln, font=sub_font)[1] for ln in sub_lines]
+        sub_gap = max(8, int(short_edge * 0.011))
+        total_sub_h = sum(sub_line_heights) + sub_gap * max(0, len(sub_lines) - 1)
+
+        pad_y = int(short_edge * 0.042)
+        gap_title_line = int(short_edge * 0.024)
+        gap_line_sub = int(short_edge * 0.024)
+        panel_h = max(int(short_edge * 0.24), pad_y * 2 + title_h + gap_title_line + 3 + gap_line_sub + total_sub_h)
         px0 = (width - panel_w) // 2
-        py0 = int(height * (0.36 if is_portrait else 0.38))
+        py0 = int(height * (0.34 if is_portrait else 0.36))
 
         draw.rounded_rectangle(
             [px0, py0, px0 + panel_w, py0 + panel_h],
             radius=24,
-            fill=(10, 11, 15, 210),
-            outline=(*template.accent_rgb, 210),
+            fill=(10, 11, 15, 215),
+            outline=(*template.accent_rgb, 215),
             width=2,
         )
         # 居中品牌名
-        tb1 = draw.textbbox((0, 0), clean_title, font=title_font)
+        cur_y = py0 + pad_y
         draw.text(
-            ((width - (tb1[2] - tb1[0])) // 2, py0 + int(panel_h * 0.22)),
+            ((width - (tb1[2] - tb1[0])) // 2, cur_y),
             clean_title,
             font=title_font,
             fill=(*template.text_rgb, 255),
         )
         # 居中流金装饰线
         line_w = int(panel_w * 0.28)
-        line_y = py0 + int(panel_h * 0.56)
+        line_y = cur_y + title_h + gap_title_line
         draw.line([(width - line_w) // 2, line_y, (width + line_w) // 2, line_y], fill=(*template.accent_rgb, 230), width=3)
-        # 副标题 / CTA
-        tb2 = draw.textbbox((0, 0), clean_sub, font=sub_font)
-        draw.text(
-            ((width - (tb2[2] - tb2[0])) // 2, py0 + int(panel_h * 0.66)),
-            clean_sub,
-            font=sub_font,
-            fill=(*template.accent_rgb, 245),
-        )
+        # 完整居中副标题 / 地址与营业时间（多行不截断）
+        sub_y = line_y + 3 + gap_line_sub
+        for ln, lh in zip(sub_lines, sub_line_heights):
+            bb = draw.textbbox((0, 0), ln, font=sub_font)
+            draw.text(
+                ((width - (bb[2] - bb[0])) // 2, sub_y),
+                ln,
+                font=sub_font,
+                fill=(*template.accent_rgb, 248),
+            )
+            sub_y += lh + sub_gap
 
     # 3. V3 平台安全区广播级字幕条（严格落在安全区内，100% 避开抖音/小红书底部遮挡）
     if template.show_subtitles and subtitle_text and subtitle_text.strip():

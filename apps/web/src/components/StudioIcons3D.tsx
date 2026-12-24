@@ -104,7 +104,7 @@ export const SIX_PIPELINE_STEPS: PipelineStepSpec[] = [
     subItems: [
       { id: "product", label: "产品主体与 OCR" },
       { id: "brand", label: "企业 VI 与品牌" },
-      { id: "cast", label: "角色与声纹" },
+      { id: "cast", label: "场景 · 角色 · 声纹" },
       { id: "compliance", label: "版权水印门禁" },
     ],
     agentSkills: ["产品外观一致性描述", "OCR 必保词抽取", "企业 VI 视觉规范", "版权授权风险复核"],

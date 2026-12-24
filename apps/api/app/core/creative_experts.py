@@ -353,15 +353,39 @@ def _build_differentiated_offline_plan(
     )
     extra_clause = f"\n【导演定制指令】{custom_instruction.strip()}" if custom_instruction.strip() else ""
 
+    # AIVS 2.1 垂直行业语境识别（杜绝把实体俱乐部/门店/餐饮套写成消费电子“机身棱线与光学玻璃倒角”）
+    combined_ctx = f"{project.title} {project.goal} {project.brief_text} {subject}".lower()
+    is_sports_club = any(k in combined_ctx for k in ("台球", "斯诺克", "snooker", "俱乐部", "球房", "高尔夫", "网球", "健身"))
+    is_local_venue = is_sports_club or any(k in combined_ctx for k in ("门店", "会所", "展厅", "咖啡馆", "餐厅", "酒店", "民宿", "空间"))
+
     if direction_index == 0:
-        script_lines = [
-            f"【片名】{project.title} · {chosen.style_tag} {pacing_hint}",
-            f"【01 · 3秒黄金钩子】黑金暗场里，一束锐利光刀划过 {subject} 机身棱线，精密材质瞬间苏醒。",
-            f"【02 · 质感微距】微距镜头贴近每一处金属拉丝与光学玻璃倒角，细节经得起 4K 放大审视。",
-            f"【03 · 核心动作高潮】核心功能流畅启动，光影与物理细节同步推进，稳健输出令人安心的旗舰质感。",
-            f"【04 · 价值佐证】从结构精度到触感回弹，{brand_tag} 用可看见的工艺标准回应挑剔眼光。",
-            f"【05 · 品牌定版收口】暗场慢推定格主体全貌，{chosen.cta_line}",
-        ]
+        if is_sports_club:
+            script_lines = [
+                f"【片名】{project.title} · {chosen.style_tag} {pacing_hint}",
+                f"【01 · 3秒黄金钩子】聚光灯下细微巧克粉尘微扬，球杆贴近洁白母球，清脆一声破寂开杆。",
+                f"【02 · 空间全景】步入 {brand_tag} 开阔赛场，整排 {subject} 在专业无影灯阵下静待对局。",
+                f"【03 · 质感与背书】赛事级台呢顺滑走位与专业硬件标准，每一杆击球都忠于精准手感。",
+                f"【04 · 沉浸社交】宽敞真皮观赛席与克制绅士氛围，无论独练清台还是老友深夜对弈皆从容。",
+                f"【05 · 品牌定版收口】镜头稳步定格门店招牌与营业信息，{chosen.cta_line}",
+            ]
+        elif is_local_venue:
+            script_lines = [
+                f"【片名】{project.title} · {chosen.style_tag} {pacing_hint}",
+                f"【01 · 3秒黄金钩子】推门步入 {brand_tag}，柔和建筑光影瞬间把城市喧嚣隔绝在外。",
+                f"【02 · 空间细节】镜头滑过 {subject} 的真实材质肌理与氛围灯光，呈现松弛高级的线下体验。",
+                f"【03 · 体验高潮】从环境尺度到服务细节一气呵成，让每一次到店停留都成为质感享受。",
+                f"【04 · 口碑佐证】用真实可见的空间标准与长期口碑，回应挑剔的城市生活审美。",
+                f"【05 · 品牌定版收口】宽幅定格门店地标与营业时段，{chosen.cta_line}",
+            ]
+        else:
+            script_lines = [
+                f"【片名】{project.title} · {chosen.style_tag} {pacing_hint}",
+                f"【01 · 3秒黄金钩子】黑金暗场里，一束锐利光刀划过 {subject} 机身棱线，精密材质瞬间苏醒。",
+                f"【02 · 质感微距】微距镜头贴近每一处金属拉丝与光学玻璃倒角，细节经得起 4K 放大审视。",
+                f"【03 · 核心动作高潮】核心功能流畅启动，光影与物理细节同步推进，稳健输出令人安心的旗舰质感。",
+                f"【04 · 价值佐证】从结构精度到触感回弹，{brand_tag} 用可看见的工艺标准回应挑剔眼光。",
+                f"【05 · 品牌定版收口】暗场慢推定格主体全貌，{chosen.cta_line}",
+            ]
     elif direction_index == 1:
         script_lines = [
             f"【片名】{project.title} · {chosen.style_tag} {pacing_hint}",

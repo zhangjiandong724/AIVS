@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse
-from sqlalchemy import and_, not_, select
+from sqlalchemy import and_, not_, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import NotFoundError
@@ -84,11 +84,14 @@ def mount_directory(
         license_status=payload.license_status,
         license_holder=payload.license_holder,
         license_expires_at=payload.license_expires_at,
+        source_tag=payload.source_tag,
+        project_id=payload.project_id,
         deduplicate=payload.deduplicate,
     )
     return MediaDirectoryMountResponse(
         directory=res["directory"],
         mounted_count=res["mounted_count"],
+        newly_mounted_count=res["newly_mounted_count"],
         deduplicated_count=res["deduplicated_count"],
         skipped_count=res["skipped_count"],
         failed_count=res["failed_count"],
@@ -130,6 +133,8 @@ def list_media(
     license_status: LicenseStatus | None = None,
     storage_mode: StorageModeLiteral | None = None,
     media_kind: MediaKindLiteral | None = None,
+    project_id: str | None = Query(default=None, max_length=80),
+    tag: str | None = Query(default=None, max_length=80),
     q: str | None = Query(default=None, max_length=120),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
@@ -142,6 +147,44 @@ def list_media(
         stmt = stmt.where(MediaFile.storage_mode == storage_mode)
     if q and q.strip():
         stmt = stmt.where(MediaFile.original_name.ilike(f"%{q.strip()}%"))
+    if tag and tag.strip():
+        stmt = stmt.where(MediaFile.metadata_json.ilike(f"%{tag.strip()}%"))
+    if project_id and project_id.strip():
+        pid = project_id.strip()
+        from app.models.domain import BibleAsset, PlanVersion, Shot, ShotTake
+
+        ref_ids: set[str] = set()
+        for b in db.execute(select(BibleAsset).where(BibleAsset.project_id == pid)).scalars().all():
+            try:
+                for mid in json.loads(b.anchor_media_ids_json or "[]"):
+                    ref_ids.add(str(mid))
+            except Exception:
+                pass
+        pvs = db.execute(select(PlanVersion).where(PlanVersion.project_id == pid)).scalars().all()
+        pv_ids = [pv.id for pv in pvs]
+        for pv in pvs:
+            if pv.audio_master_media_id:
+                ref_ids.add(pv.audio_master_media_id)
+        if pv_ids:
+            shots = db.execute(select(Shot).where(Shot.plan_version_id.in_(pv_ids))).scalars().all()
+            shot_ids = [s.id for s in shots]
+            for s in shots:
+                if s.keyframe_media_id:
+                    ref_ids.add(s.keyframe_media_id)
+                if s.endframe_media_id:
+                    ref_ids.add(s.endframe_media_id)
+            if shot_ids:
+                for tk in db.execute(select(ShotTake).where(ShotTake.shot_id.in_(shot_ids))).scalars().all():
+                    if tk.media_id:
+                        ref_ids.add(tk.media_id)
+
+        pid_conds = [
+            MediaFile.abs_path.ilike(f"%{pid}%"),
+            MediaFile.metadata_json.ilike(f"%{pid}%"),
+        ]
+        if ref_ids:
+            pid_conds.append(MediaFile.id.in_(ref_ids))
+        stmt = stmt.where(or_(*pid_conds))
 
     if media_kind == "video":
         stmt = stmt.where(MediaFile.mime_type.like("video/%"))

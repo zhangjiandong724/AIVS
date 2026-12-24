@@ -229,6 +229,187 @@ def _camera_trajectory(camera_motion: str, t: float) -> tuple[float, float, floa
     return (1.00 + 0.08 * s, 0.50, 0.50)
 
 
+def _prepare_cinematic_source(
+    raw_im: Any,
+    *,
+    motion: str,
+    ss_w: int,
+    ss_h: int,
+) -> tuple[Any, str]:
+    """
+    AIVS 2.1 电影级多运镜源图构图引擎：
+    彻底解决 4:3 / 16:9 宽屏大场景实拍图进入 9:16 竖屏时被粗暴居中裁切的问题，按运镜意图智能构图：
+    - pan_lr / pan_rl / orbit（宽图平推与轨道环绕）：按目标高度完整保留原图 100% 原始宽度，提供最大 2.4× 横向电影平推轨道空间；
+    - reveal_pull / showcase_contain（拉远揭示与宽屏保全定格）：合成“暗调电影高斯模糊氛围底图 + 100% 完整宽屏高清主体 + 柔和暗影边框”，既不裁掉门头大字与人物，又能从特写平滑拉远揭示大场景；
+    - push_in（原生竖屏或局部特写推进）：高锐度满幅超采样，平滑纵深推进。
+    """
+    from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+
+    rgb = raw_im.convert("RGB")
+    rw, rh = rgb.size
+    src_ratio = rw / max(1.0, float(rh))
+    dst_ratio = ss_w / max(1.0, float(ss_h))
+    is_wide_for_canvas = src_ratio > dst_ratio * 1.25
+    m = motion or ""
+
+    def _build_blur_contain_canvas(pad_ratio: float = 0.96) -> Image.Image:
+        bg = ImageOps.fit(rgb, (ss_w, ss_h), method=Image.Resampling.LANCZOS)
+        bg = bg.filter(ImageFilter.GaussianBlur(radius=max(18, ss_w // 38)))
+        bg = ImageEnhance.Brightness(bg).enhance(0.42)
+        bg = ImageEnhance.Color(bg).enhance(0.85)
+        fg_w = int(round(ss_w * pad_ratio))
+        fg_h = max(2, int(round(fg_w / max(0.2, src_ratio))))
+        if fg_h > int(ss_h * 0.88):
+            fg_h = int(ss_h * 0.88)
+            fg_w = max(2, int(round(fg_h * src_ratio)))
+        fg = rgb.resize((fg_w, fg_h), Image.Resampling.LANCZOS)
+        # 电影级暗金 2px 细腻高定画框微边
+        framed = ImageOps.expand(fg, border=2, fill=(38, 42, 52))
+        px = (ss_w - framed.size[0]) // 2
+        py = (ss_h - framed.size[1]) // 2
+        bg.paste(framed, (px, py))
+        return bg
+
+    if ("宽屏" in m or "保全" in m or "落版" in m or "定格" in m) and is_wide_for_canvas:
+        return _build_blur_contain_canvas(pad_ratio=0.97), "showcase_contain"
+
+    if ("拉远" in m or "揭示" in m) and is_wide_for_canvas:
+        return _build_blur_contain_canvas(pad_ratio=0.97), "reveal_pull"
+
+    if ("平推" in m or "横移" in m or "横摇" in m or "扫" in m) and is_wide_for_canvas:
+        # 保留 100% 宽屏原图高度与超宽全景视野（用于平滑全幅左→右或右→左轨道扫镜）
+        pan_h = int(round(ss_h * 1.04))
+        pan_w = max(int(round(ss_w * 1.18)), int(round(pan_h * src_ratio)))
+        pan_src = rgb.resize((pan_w, pan_h), Image.Resampling.LANCZOS)
+        mode = "pan_rl" if ("右→左" in m or "右向左" in m or "向左" in m) else "pan_lr"
+        return pan_src, mode
+
+    if ("环绕" in m or "弧线" in m or "轨道" in m or "仰拍" in m) and is_wide_for_canvas:
+        # 环绕模式保留宽幅视野 + 上下余量，供正弦弧线轨迹与电影微倾旋转（±1.6°）
+        orb_h = int(round(ss_h * 1.12))
+        orb_w = max(int(round(ss_w * 1.24)), int(round(orb_h * src_ratio)))
+        orb_src = rgb.resize((orb_w, orb_h), Image.Resampling.LANCZOS)
+        return orb_src, "orbit_wide"
+
+    # 原生竖屏图或常规推拉/环绕
+    fitted = ImageOps.fit(rgb, (ss_w, ss_h), method=Image.Resampling.LANCZOS)
+    if "拉远" in m or "拉" in m:
+        return fitted, "pull_std"
+    if "环绕" in m or "弧线" in m or "仰拍" in m:
+        return fitted, "orbit_std"
+    if "平推" in m or "横移" in m or "摇" in m:
+        return fitted, "pan_std"
+    return fitted, "push_std"
+
+
+def _compute_affine_matrix(
+    *,
+    mode: str,
+    src_w: int,
+    src_h: int,
+    out_w: int,
+    out_h: int,
+    t: float,
+) -> tuple[float, float, float, float, float, float]:
+    """
+    计算 64 位浮点 2D 仿射变换矩阵 (a, b, c, d, e, f)，映射输出像素 (u, v) -> 源图浮点坐标：
+      x = a*u + b*v + c
+      y = d*u + e*v + f
+    支持远近缩放、宽幅电影平推、3D 摇臂弧线环绕（含微倾旋转）与拉远揭示，彻底零抖动无锯齿！
+    """
+    t = max(0.0, min(1.0, t))
+    # 丝滑电影缓动（65% 线性保持稳重速度 + 35% 余弦缓入缓出消除起停顿挫）
+    s = 0.65 * t + 0.35 * (0.5 - 0.5 * math.cos(math.pi * t))
+    out_ratio = out_w / max(1.0, float(out_h))
+
+    angle_rad = 0.0
+    if mode == "pan_lr":
+        # 全景平推左→右：贴近原图 94% 高度，从画面最左侧稳步扫至最右侧
+        crop_h = src_h * (0.94 - 0.04 * s)
+        crop_w = crop_h * out_ratio
+        cx = (crop_w * 0.5) + max(0.0, (src_w - crop_w)) * (0.04 + 0.92 * s)
+        cy = src_h * (0.51 - 0.02 * s)
+    elif mode == "pan_rl":
+        # 全景平推右→左：从最右侧稳步扫至最左侧
+        crop_h = src_h * (0.94 - 0.04 * s)
+        crop_w = crop_h * out_ratio
+        cx = (crop_w * 0.5) + max(0.0, (src_w - crop_w)) * (0.96 - 0.92 * s)
+        cy = src_h * (0.49 + 0.02 * s)
+    elif mode == "orbit_wide":
+        # 宽幅电影弧线环绕：横向大弧线掠过 + 纵向拱形弧度 + 动态推近 + ±1.6° 柔和电影摇臂微倾
+        crop_h = src_h * (0.93 - 0.11 * s)
+        crop_w = crop_h * out_ratio
+        cx = (crop_w * 0.5) + max(0.0, (src_w - crop_w)) * (0.12 + 0.76 * s)
+        cy = src_h * (0.52 - 0.05 * math.sin(math.pi * s))
+        angle_rad = math.radians(1.6 * math.sin(math.pi * (s - 0.5)))
+    elif mode == "reveal_pull":
+        # 拉远揭示大场景：起幅 1.62x 紧扣核心主体，丝滑拉远至 1.00x 完整展现大场景全貌
+        zoom = 1.62 - 0.62 * s
+        crop_w = src_w / zoom
+        crop_h = src_h / zoom
+        cx = src_w * 0.50
+        cy = src_h * 0.50
+    elif mode == "showcase_contain":
+        # 宽屏保全定格微推：完整展示门头招牌/大合影，配克制 6% 呼吸推进
+        zoom = 1.00 + 0.06 * s
+        crop_w = src_w / zoom
+        crop_h = src_h / zoom
+        cx = src_w * 0.50
+        cy = src_h * 0.50
+    elif mode == "pull_std":
+        zoom = 1.16 - 0.16 * s
+        crop_w = src_w / zoom
+        crop_h = src_h / zoom
+        cx = src_w * 0.50
+        cy = src_h * 0.50
+    elif mode == "orbit_std":
+        zoom = 1.06 + 0.10 * s
+        crop_w = src_w / zoom
+        crop_h = src_h / zoom
+        cx = src_w * (0.46 + 0.08 * s)
+        cy = src_h * (0.52 - 0.04 * math.sin(math.pi * s))
+        angle_rad = math.radians(1.5 * math.sin(math.pi * (s - 0.5)))
+    elif mode == "pan_std":
+        zoom = 1.12
+        crop_w = src_w / zoom
+        crop_h = src_h / zoom
+        cx = src_w * (0.45 + 0.10 * s)
+        cy = src_h * 0.50
+    else:
+        # push_std：纵深推进（原生竖屏走廊推门 / 特写聚焦）
+        zoom = 1.00 + 0.14 * s
+        crop_w = src_w / zoom
+        crop_h = src_h / zoom
+        cx = src_w * 0.50
+        cy = src_h * (0.50 - 0.015 * s)
+
+    # 边界保护（确保旋转/平移后不露出黑色三角边）
+    if abs(angle_rad) > 1e-4:
+        # 略微缩小取景窗口确保旋转四角完全落在源图内
+        margin = 1.0 + abs(math.sin(angle_rad)) * max(out_ratio, 1.0 / max(0.2, out_ratio))
+        crop_w = min(crop_w, src_w / margin)
+        crop_h = min(crop_h, src_h / margin)
+    half_w = crop_w * 0.5
+    half_h = crop_h * 0.5
+    cx = max(half_w, min(src_w - half_w, cx))
+    cy = max(half_h, min(src_h - half_h, cy))
+
+    sx = crop_w / float(out_w)
+    sy = crop_h / float(out_h)
+    cos_a = math.cos(angle_rad)
+    sin_a = math.sin(angle_rad)
+
+    a = sx * cos_a
+    b = -sy * sin_a
+    d = sx * sin_a
+    e = sy * cos_a
+    ou = out_w * 0.5
+    ov = out_h * 0.5
+    c = cx - a * ou - b * ov
+    f = cy - d * ou - e * ov
+    return (a, b, c, d, e, f)
+
+
 def _render_subpixel_video_stream(
     *,
     ffmpeg: str,
@@ -243,17 +424,16 @@ def _render_subpixel_video_stream(
     check_cancelled: CancelCheckCallback | None = None,
 ) -> None:
     """
-    零抖动 64 位浮点亚像素仿射运镜渲染引擎：
-    彻底抛弃 FFmpeg zoompan 的整数像素截断抖动（1px 阶梯跳变），改为 2× Lanczos 超采样源图 +
-    IEEE-754 浮点亚像素 BICUBIC 仿射重采样（8 线程释放 GIL 并行），通过单一持续 rawvideo 管道直灌
-    RTX 4080 h264_nvenc（消除分片拼接微顿挫与边缘锯齿闪烁）。
+    AIVS 2.1 零抖动 64 位浮点亚像素电影虚拟摄影机渲染引擎：
+    - 强制 0 B-frame（-bf 0）+ CFR 恒定帧率，彻底杜绝浏览器进度条漂移；
+    - 完整保留宽屏实拍大场景视野，原生支持 远近推拉 / 全景平推(左→右/右→左) / 弧线环绕微旋 / 宽屏保全定格 多种电影运镜。
     """
-    from PIL import Image, ImageOps
+    from PIL import Image
 
     enc_args = (
-        ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "20", "-g", str(fps)]
+        ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "20", "-bf", "0", "-g", str(fps)]
         if encoder == "h264_nvenc"
-        else ["-c:v", "libx264", "-preset", "fast", "-crf", "19", "-g", str(fps)]
+        else ["-c:v", "libx264", "-preset", "fast", "-crf", "19", "-bf", "0", "-g", str(fps)]
     )
     cmd = [
         ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
@@ -269,7 +449,6 @@ def _render_subpixel_video_stream(
         str(video_only_out),
     ]
 
-    # 2× 超采样画布配合浮点 BICUBIC 彻底消灭锐利金属边缘摩尔纹与亚像素闪烁
     ss_w, ss_h = width * 2, height * 2
     max_workers = min(8, max(2, os.cpu_count() or 4))
     total_shots = len(shot_snapshots)
@@ -289,25 +468,32 @@ def _render_subpixel_video_stream(
                 n_frames = target_cum_frames - written_frames
                 written_frames = target_cum_frames
 
-                with Image.open(kf_path) as raw_im:
-                    src = ImageOps.fit(raw_im.convert("RGB"), (ss_w, ss_h), method=Image.Resampling.LANCZOS)
-
                 motion = str(snap.get("camera_motion") or "微推镜头")
+                with Image.open(kf_path) as raw_im:
+                    src, cam_mode = _prepare_cinematic_source(raw_im, motion=motion, ss_w=ss_w, ss_h=ss_h)
+                src_w, src_h = src.size
                 denom = float(max(1, n_frames - 1))
 
-                def _render_one(fi: int, _src: Image.Image = src, _m: str = motion, _den: float = denom) -> bytes:
-                    z, cx, cy = _camera_trajectory(_m, fi / _den)
-                    crop_w = ss_w / z
-                    crop_h = ss_h / z
-                    x0 = max(0.0, min(ss_w - crop_w, ss_w * cx - crop_w * 0.5))
-                    y0 = max(0.0, min(ss_h - crop_h, ss_h * cy - crop_h * 0.5))
-                    # 精确 64 位浮点仿射矩阵：输出像素 (u, v) -> 源超采样浮点坐标 (x0 + u*sx, y0 + v*sy)
-                    sx = crop_w / float(width)
-                    sy = crop_h / float(height)
+                def _render_one(
+                    fi: int,
+                    _src: Image.Image = src,
+                    _mode: str = cam_mode,
+                    _sw: int = src_w,
+                    _sh: int = src_h,
+                    _den: float = denom,
+                ) -> bytes:
+                    mat = _compute_affine_matrix(
+                        mode=_mode,
+                        src_w=_sw,
+                        src_h=_sh,
+                        out_w=width,
+                        out_h=height,
+                        t=fi / _den,
+                    )
                     frame_im = _src.transform(
                         (width, height),
                         Image.Transform.AFFINE,
-                        (sx, 0.0, x0, 0.0, sy, y0),
+                        mat,
                         resample=Image.Resampling.BICUBIC,
                     )
                     return frame_im.tobytes()
@@ -316,11 +502,11 @@ def _render_subpixel_video_stream(
                     proc.stdin.write(raw_frame)
 
                 pct = 50 + int((idx / max(1, total_shots)) * 36)
-                emit_fn(pct, f"已零抖动渲染亚像素运镜镜头 {idx}/{total_shots}", {"stage": "ken_burns", "index": idx})
+                emit_fn(pct, f"已渲染电影运镜 [{cam_mode}] {idx}/{total_shots}", {"stage": "ken_burns", "index": idx, "mode": cam_mode})
 
         proc.stdin.close()
         stderr_bytes = proc.stderr.read() if proc.stderr else b""
-        ret = proc.wait(timeout=60)
+        ret = proc.wait(timeout=120)
         if ret != 0:
             raise RuntimeError(f"FFmpeg 亚像素管道编码失败（exit={ret}）：{stderr_bytes.decode('utf-8', 'replace')[:300]}")
     except Exception:
@@ -614,8 +800,8 @@ def run_animatic_render_pipeline(
             check_cancelled=check_cancelled,
         )
 
-        # 4. 混入立体声主配音 A1 与闪避 BGM A3
-        _emit(88, "正在混入 44.1kHz 立体声主配音与闪避 BGM 音轨...", {"stage": "mux"})
+        # 4. 混入 48kHz 立体声主配音 A1 与闪避 BGM A3
+        _emit(88, "正在混入 48kHz 立体声主配音与闪避 BGM 音轨...", {"stage": "mux"})
 
         has_audio = False
         has_bgm = False
@@ -628,18 +814,18 @@ def run_animatic_render_pipeline(
                     "-i", str(video_only),
                     "-i", str(voice_path),
                     "-stream_loop", "-1", "-i", str(bgm_path),
-                    # 统一输出 44.1kHz 立体声商业广播级人声混音（人声增益 1.65 + 限幅防削波，BGM 闪避至 0.12）
+                    # 统一输出 48kHz 立体声商业广播级人声混音（人声增益 1.65 + 限幅防削波，BGM 闪避至 0.12）
                     "-filter_complex",
-                    "[1:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=1.65[va];"
-                    "[2:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=0.12[ba];"
+                    "[1:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=1.65[va];"
+                    "[2:a]aformat=sample_rates=48000:channel_layouts=stereo,volume=0.12[ba];"
                     "[va][ba]amix=inputs=2:duration=first:normalize=0:dropout_transition=1,alimiter=limit=0.95[aout]",
                     "-map", "0:v:0", "-map", "[aout]",
-                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
                     "-shortest", "-movflags", "+faststart",
                     str(final_mp4),
                 ],
                 check=True,
-                timeout=45,
+                timeout=60,
             )
         elif voice_path is not None:
             has_audio = True
@@ -648,14 +834,14 @@ def run_animatic_render_pipeline(
                     ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
                     "-i", str(video_only),
                     "-i", str(voice_path),
-                    "-af", "aformat=sample_rates=44100:channel_layouts=stereo,volume=1.65,alimiter=limit=0.95",
+                    "-af", "aformat=sample_rates=48000:channel_layouts=stereo,volume=1.65,alimiter=limit=0.95",
                     "-map", "0:v:0", "-map", "1:a:0",
-                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
                     "-shortest", "-movflags", "+faststart",
                     str(final_mp4),
                 ],
                 check=True,
-                timeout=45,
+                timeout=60,
             )
         else:
             subprocess.run(
