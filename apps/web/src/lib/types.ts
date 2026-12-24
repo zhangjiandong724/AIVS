@@ -2167,6 +2167,10 @@ export interface DramaEpisodeRenderRecordItem {
   has_b_frames: number;
   shots_assembled: number;
   speakers_count: number;
+  real_ai_video_shots?: number;
+  fallback_preview_shots?: number;
+  is_true_video_drama?: boolean;
+  production_tier_label?: string;
   rendered_at: string;
 }
 
@@ -2190,7 +2194,16 @@ export interface DramaStudioOverview {
   } | null;
   voice_presets: Array<{ voice_id: string; label: string; role_hint: string }>;
   dual_track_status: {
-    comfyui: { online: boolean; base_url: string; wan_nodes_ready: boolean; latency_ms: number; message: string };
+    comfyui: {
+      online: boolean;
+      base_url: string;
+      minimax_h3_ready?: boolean;
+      wan_nodes_ready: boolean;
+      qwen_image_ready?: boolean;
+      preferred_video_engine?: string | null;
+      latency_ms: number;
+      message: string;
+    };
     cloud_video: { provider: string; model: string; live: boolean };
     cloud_image: { provider: string; model: string; live: boolean };
     llm: { provider: string; model: string; live: boolean };

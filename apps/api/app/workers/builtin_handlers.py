@@ -11,7 +11,11 @@ from app.core.autopilot_orchestrator import run_autopilot_pipeline
 from app.core.comfyui_workflows import run_comfyui_studio_render
 from app.core.compliance import _collect_project_media_ids, evaluate_compliance_gate
 from app.core.creative_director_v3 import run_hybrid_production_pipeline
-from app.core.drama_studio import run_drama_episode_assembly, run_drama_shots_video_generation
+from app.core.drama_studio import (
+    run_drama_episode_assembly,
+    run_drama_keyframes_generation,
+    run_drama_shots_video_generation,
+)
 from app.core.job_engine import JobContext, JobEngine
 from app.core.master_packager import run_master_packaging_render_pipeline
 from app.core.media_ingest import EXTENSION_TO_MIME, mount_local_file
@@ -546,6 +550,25 @@ def _make_drama_generate_videos_handler(
     return handle_drama_generate_videos
 
 
+def _make_drama_generate_keyframes_handler(vram_arbiter: VRAMLeaseManager | None):
+    def handle_drama_generate_keyframes(payload: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+        project_id = str(payload.get("project_id") or ctx.project_id or "").strip()
+        if not project_id:
+            raise ValueError("payload 缺少必填字段 project_id")
+        return run_drama_keyframes_generation(
+            job_id=ctx.job_id,
+            project_id=project_id,
+            overwrite_existing=bool(payload.get("overwrite_existing", False)),
+            db_manager=ctx.db_manager,
+            settings=ctx.settings,
+            vram_arbiter=vram_arbiter,
+            report_progress=ctx.report_progress,
+            check_cancelled=ctx.check_cancelled,
+        )
+
+    return handle_drama_generate_keyframes
+
+
 def handle_drama_assemble_episode(payload: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     project_id = str(payload.get("project_id") or ctx.project_id or "").strip()
     if not project_id:
@@ -571,6 +594,10 @@ def register_builtin_handlers(
     engine.register_handler("synthetic_workload", handle_synthetic_workload)
     engine.register_handler("timeline_audio_mix", handle_timeline_audio_mix)
     engine.register_handler("drama_assemble_episode", handle_drama_assemble_episode)
+    engine.register_handler(
+        "drama_generate_keyframes",
+        _make_drama_generate_keyframes_handler(vram_arbiter),
+    )
     if provider_gateway is not None:
         engine.register_handler(
             "drama_generate_videos",

@@ -24,7 +24,9 @@ from app.core.cinema_camera import (
 )
 from app.core.comfyui_video_workflows import (
     ComfyVideoMode,
+    compile_minimax_h3_video_workflow_graph,
     compile_wan_video_workflow_graph,
+    execute_comfyui_image_generation,
     execute_comfyui_video_generation,
     probe_comfyui_video_readiness,
 )
@@ -186,6 +188,10 @@ class DramaEpisodeRenderRecord(BaseModel):
     has_b_frames: int = 0
     shots_assembled: int = 0
     speakers_count: int = 0
+    real_ai_video_shots: int = 0
+    fallback_preview_shots: int = 0
+    is_true_video_drama: bool = False
+    production_tier_label: str = "静态故事板预演"
     rendered_at: str = Field(default_factory=utc_now_iso)
 
 
@@ -919,6 +925,190 @@ def _render_cinema_video_fallback(
     return out_mp4
 
 
+def run_drama_keyframes_generation(
+    *,
+    job_id: str,
+    project_id: str,
+    overwrite_existing: bool,
+    db_manager: DatabaseManager,
+    settings: Settings,
+    vram_arbiter: VRAMLeaseManager | None,
+    report_progress: ProgressCallback | None = None,
+    check_cancelled: CancelCheckCallback | None = None,
+) -> dict[str, Any]:
+    """
+    使用本机 ComfyUI Qwen-Image 2.1 一键生成角色独立定妆照 + 逐镜保脸独立电影首帧（绝不复用同一张图）。
+    """
+    def _emit(pct: int, msg: str, detail: dict[str, Any] | None = None) -> None:
+        if check_cancelled:
+            check_cancelled()
+        if report_progress:
+            report_progress(pct, msg, detail)
+
+    with db_manager.session_factory() as db:
+        project = db.get(Project, project_id)
+        if not project:
+            raise NotFoundError("制片项目", project_id)
+        state = load_drama_state(settings, project)
+        if not state:
+            raise ConflictError("请先初始化短剧制片工坊。")
+        img_w, img_h = (1280, 736) if project.aspect_ratio == "16:9" else (736, 1280)
+
+    readiness = probe_comfyui_video_readiness(settings)
+    if not readiness.get("online") or not readiness.get("qwen_image_ready"):
+        raise ConflictError("本机 ComfyUI Qwen-Image 2.1 未就绪，请先启动本机 ComfyUI。")
+
+    out_root = (settings.resolved_storage_dir / "renders" / "drama_keyframes" / project_id).resolve()
+    out_root.mkdir(parents=True, exist_ok=True)
+
+    total_tasks = len(state.characters) + len(state.shots)
+    done = 0
+    generated_chars: list[dict[str, Any]] = []
+    generated_shots: list[dict[str, Any]] = []
+    char_anchor_paths: dict[str, Path] = {}
+
+    # 阶段 1：为每位角色生成或读取独立定妆主锚图
+    for c_idx, ch in enumerate(state.characters):
+        done += 1
+        pct = 5 + int((done / max(1, total_tasks)) * 35)
+        with db_manager.session_factory() as db:
+            if not overwrite_existing and ch.view_front_media_id:
+                mf_existing = db.get(MediaFile, ch.view_front_media_id)
+                if mf_existing and Path(mf_existing.abs_path).is_file():
+                    char_anchor_paths[ch.id] = Path(mf_existing.abs_path)
+                    _emit(pct, f"角色【{ch.name}】已有定妆锚图，直接复用保脸")
+                    continue
+
+        _emit(pct, f"正在用本机 Qwen-Image 2.1 生成角色定妆图：【{ch.name}】...")
+        c_prompt = (
+            f"Cinematic character portrait of {ch.appearance_anchor_en}, "
+            f"upper body three-quarter portrait facing camera, crisp facial features, dramatic Rembrandt torchlight, "
+            f"dark obsidian Qin palace background, 85mm anamorphic film still, hyper-realistic, 8k. {state.master_visual_bible}"
+        )
+        res = execute_comfyui_image_generation(
+            settings=settings,
+            vram_arbiter=vram_arbiter,
+            prompt=c_prompt,
+            negative_prompt="bright yellow Qing robe, anime, cartoon, blurry, deformed face, text, watermark",
+            reference_image_path=None,
+            width=img_w,
+            height=img_h,
+            output_dir=out_root / "characters",
+            seed=20260500 + c_idx * 31,
+            steps=24,
+            filename_prefix=f"char_{ch.id}",
+            job_id=job_id,
+        )
+        if not res.get("executed_live") or not res.get("output_image_path"):
+            raise ConflictError(f"角色【{ch.name}】定妆图生成失败：{res.get('reason')}")
+
+        img_path = Path(res["output_image_path"])
+        raw_bytes = img_path.read_bytes()
+        probe = probe_media_file(img_path, "image", settings)
+        with db_manager.session_factory() as db:
+            mf = MediaFile(
+                sha256=res["sha256"],
+                original_name=f"角色定妆_{ch.name}.png",
+                storage_mode="generated",
+                abs_path=str(img_path.resolve()),
+                mime_type="image/png",
+                size_bytes=len(raw_bytes),
+                width=probe.width or img_w,
+                height=probe.height or img_h,
+                license_status="owned",
+                license_holder="AIVS 4.0 本机 ComfyUI Qwen-Image 2.1",
+                metadata_json=json.dumps({"drama_character_id": ch.id, "model": "Qwen-Image-2.1-int8"}, ensure_ascii=False),
+                created_at=utc_now_iso(),
+            )
+            db.add(mf)
+            db.commit()
+            db.refresh(mf)
+            ch.view_front_media_id = mf.id
+            save_drama_state(settings, state)
+            char_anchor_paths[ch.id] = img_path
+            generated_chars.append({"character_id": ch.id, "name": ch.name, "media_id": mf.id})
+
+    # 阶段 2：逐镜结合主角定妆图（保脸一致！）生成 8 张独立分镜原画首帧
+    for s_idx, sh in enumerate(state.shots):
+        done += 1
+        pct = 40 + int((done / max(1, total_tasks)) * 56)
+        with db_manager.session_factory() as db:
+            if not overwrite_existing and sh.first_frame_media_id:
+                mf_ex = db.get(MediaFile, sh.first_frame_media_id)
+                if mf_ex and Path(mf_ex.abs_path).is_file():
+                    continue
+
+        # 找到本镜主出场角色的定妆图作为 Qwen-Image 2.1 一致性参考图（纯道具微距/宏大远景除外）
+        ref_path: Path | None = None
+        if sh.shot_size not in ("极特写", "宏大远景") and sh.character_ids:
+            primary_cid = sh.speaker_character_id if sh.speaker_character_id in char_anchor_paths else sh.character_ids[0]
+            ref_path = char_anchor_paths.get(primary_cid)
+
+        _emit(
+            pct,
+            f"正在用 Qwen-Image 2.1 生成镜 #{sh.shot_no}/{len(state.shots)} 独立首帧（{'保脸参考' if ref_path else '纯景生成'}）...",
+        )
+        s_prompt = (
+            f"{sh.first_frame_prompt} "
+            f"Shot composition: {sh.shot_size}, {sh.camera_angle}, {sh.staging_axis}. "
+            f"Action beat: {sh.action_start}"
+        )
+        if ref_path is not None:
+            s_prompt = f"Keep the exact facial identity, hairstyle, and Qin Dynasty costume of the reference character. {s_prompt}"
+
+        res = execute_comfyui_image_generation(
+            settings=settings,
+            vram_arbiter=vram_arbiter,
+            prompt=s_prompt,
+            negative_prompt=sh.negative_prompt,
+            reference_image_path=ref_path,
+            width=img_w,
+            height=img_h,
+            output_dir=out_root / "shots",
+            seed=20260600 + sh.shot_no * 47,
+            steps=24,
+            filename_prefix=f"shot_{sh.shot_no:02d}",
+            job_id=job_id,
+        )
+        if not res.get("executed_live") or not res.get("output_image_path"):
+            raise ConflictError(f"镜 #{sh.shot_no} 首帧生成失败：{res.get('reason')}")
+
+        img_path = Path(res["output_image_path"])
+        raw_bytes = img_path.read_bytes()
+        probe = probe_media_file(img_path, "image", settings)
+        with db_manager.session_factory() as db:
+            mf = MediaFile(
+                sha256=res["sha256"],
+                original_name=f"分镜首帧_S{sh.scene_no:02d}_镜{sh.shot_no:02d}.png",
+                storage_mode="generated",
+                abs_path=str(img_path.resolve()),
+                mime_type="image/png",
+                size_bytes=len(raw_bytes),
+                width=probe.width or img_w,
+                height=probe.height or img_h,
+                license_status="owned",
+                license_holder="AIVS 4.0 本机 ComfyUI Qwen-Image 2.1",
+                metadata_json=json.dumps(
+                    {"drama_shot_id": sh.shot_id, "shot_no": sh.shot_no, "face_ref_used": ref_path is not None},
+                    ensure_ascii=False,
+                ),
+                created_at=utc_now_iso(),
+            )
+            db.add(mf)
+            db.commit()
+            db.refresh(mf)
+            sh.first_frame_media_id = mf.id
+            save_drama_state(settings, state)
+            generated_shots.append({"shot_id": sh.shot_id, "shot_no": sh.shot_no, "media_id": mf.id})
+
+    _emit(99, f"本机 Qwen-Image 2.1 已生成 {len(generated_chars)} 张角色定妆图 + {len(generated_shots)} 张独立分镜首帧！")
+    return {
+        "project_id": project_id,
+        "generated_characters": generated_chars,
+        "generated_shots": generated_shots,
+    }
+
+
 def run_drama_shots_video_generation(
     *,
     job_id: str,
@@ -989,14 +1179,20 @@ def run_drama_shots_video_generation(
                 chan = sh.generation_channel
                 vid_adapter = provider_gateway.registry.get_video()
 
-                # 轨道 1：ComfyUI Wan2.2 I2V / T2V / 3D 导演台直连
+                # 轨道 1：ComfyUI MiniMax H3 / Wan2.2 I2V / T2V / 3D 导演台直连
                 if chan in ("comfyui_i2v", "comfyui_t2v", "director3d_ref"):
+                    rich_motion_prompt = (
+                        f"{sh.video_motion_prompt} "
+                        f"Scene action progression: {sh.action_start} {sh.action_middle} {sh.action_end} "
+                        f"Camera: {sh.shot_size}, {sh.camera_angle}, {sh.camera_motion}. "
+                        f"Authentic Qin Dynasty obsidian-black film realism, natural human body motion, breathing, blinking, fabric and torch flame physics, zero static freeze."
+                    )
                     c_res = await asyncio.to_thread(
                         execute_comfyui_video_generation,
                         settings=settings,
                         vram_arbiter=vram_arbiter,
                         mode=chan,  # type: ignore[arg-type]
-                        prompt=sh.video_motion_prompt,
+                        prompt=rich_motion_prompt,
                         negative_prompt=sh.negative_prompt,
                         first_frame_path=ff_path,
                         director3d_ref_path=ref3d_path,
@@ -1010,8 +1206,8 @@ def run_drama_shots_video_generation(
                     wf_path = c_res.get("workflow_json_path")
                     if c_res.get("executed_live") and c_res.get("output_mp4_path"):
                         out_mp4 = Path(c_res["output_mp4_path"])
-                        actual_backend = "comfyui_wan_live"
-                        model_used = f"Wan2.1-14B-FP8 ({chan})"
+                        actual_backend = str(c_res.get("engine_tag") or "comfyui_minimax_h3_live")
+                        model_used = str(c_res.get("model_label") or f"MiniMax-H3-8step ({chan})")
                         note = c_res.get("reason", "本机 ComfyUI 真实扩散生成")
                     else:
                         note = str(c_res.get("reason") or "本机 ComfyUI 未在线")
@@ -1374,8 +1570,9 @@ def run_drama_episode_assembly(
             raise ConflictError("请先在短剧制片工坊生成分镜与视频资产。")
         out_w, out_h = (1920, 1080) if project.aspect_ratio == "16:9" else (1080, 1920)
         char_voice_map = {c.id: c.voice_id for c in state.characters}
-        # 收集每个镜头已选定的视频资产本地路径
+        # 收集每个镜头已选定的视频资产本地路径与真实扩散引擎来源统计
         shot_video_paths: dict[str, Path] = {}
+        shot_video_backends: dict[str, str] = {}
         for sh in state.shots:
             sel = next((t for t in sh.video_takes if t.take_id == sh.selected_video_take_id), None)
             if sel is None and sh.video_takes:
@@ -1384,6 +1581,21 @@ def run_drama_episode_assembly(
                 mf = db.get(MediaFile, sel.media_id)
                 if mf and Path(mf.abs_path).is_file():
                     shot_video_paths[sh.shot_id] = Path(mf.abs_path)
+                    shot_video_backends[sh.shot_id] = sel.actual_backend
+
+    real_backends = {"comfyui_minimax_h3_live", "comfyui_wan_live", "cloud_video_live"}
+    real_ai_video_shots = sum(1 for b in shot_video_backends.values() if b in real_backends)
+    fallback_preview_shots = max(0, len(state.shots) - real_ai_video_shots)
+    is_true_video_drama = real_ai_video_shots == len(state.shots) and len(state.shots) > 0
+    production_tier_label = (
+        f"真 AI 动态电影短剧（{real_ai_video_shots}/{len(state.shots)} 镜真实视频扩散）"
+        if is_true_video_drama
+        else (
+            f"混合动态短剧（{real_ai_video_shots} 镜真扩散 + {fallback_preview_shots} 镜运镜预演）"
+            if real_ai_video_shots > 0
+            else "静态故事板预演（非真动态短剧）"
+        )
+    )
 
     missing = [f"#{s.shot_no}" for s in state.shots if s.shot_id not in shot_video_paths]
     if missing:
@@ -1446,9 +1658,39 @@ def run_drama_episode_assembly(
                 )
                 seg_dlg_wavs.append(padded_dlg_wav)
 
-                # 生成该镜场景电影音效
-                sfx_wav = tdir / f"sfx_{idx:02d}.wav"
-                await asyncio.to_thread(_generate_drama_sfx_wav, sh.sfx_cue, clip_dur_s, sfx_wav, ffmpeg)
+                # 生成该镜场景电影音效（若源视频自带原生音轨如 MiniMax H3 音画同出，温和混入真实环境声景！）
+                synth_sfx_wav = tdir / f"sfx_synth_{idx:02d}.wav"
+                await asyncio.to_thread(_generate_drama_sfx_wav, sh.sfx_cue, clip_dur_s, synth_sfx_wav, ffmpeg)
+                src_vid_for_audio = shot_video_paths[sh.shot_id]
+                native_audio_wav = tdir / f"sfx_native_{idx:02d}.wav"
+                sfx_wav = synth_sfx_wav
+                native_ext = subprocess.run(
+                    [
+                        ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                        "-i", str(src_vid_for_audio),
+                        "-vn", "-af", f"apad=whole_dur={clip_dur_s:.3f}",
+                        "-t", f"{clip_dur_s:.3f}",
+                        "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(native_audio_wav),
+                    ],
+                    capture_output=True,
+                    check=False,
+                    timeout=20,
+                )
+                if native_ext.returncode == 0 and native_audio_wav.is_file() and native_audio_wav.stat().st_size > 4000:
+                    blended_sfx = tdir / f"sfx_blend_{idx:02d}.wav"
+                    blend_run = subprocess.run(
+                        [
+                            ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                            "-i", str(synth_sfx_wav), "-i", str(native_audio_wav),
+                            "-filter_complex", "[0:a]volume=0.55[s0];[1:a]highpass=f=90,volume=0.45[s1];[s0][s1]amix=inputs=2:duration=first:normalize=0",
+                            "-t", f"{clip_dur_s:.3f}", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(blended_sfx),
+                        ],
+                        capture_output=True,
+                        check=False,
+                        timeout=20,
+                    )
+                    if blend_run.returncode == 0 and blended_sfx.is_file():
+                        sfx_wav = blended_sfx
                 seg_sfx_wavs.append(sfx_wav)
 
                 # 生成该镜电影叠加字幕 PNG
@@ -1628,6 +1870,10 @@ def run_drama_episode_assembly(
             has_b_frames=int(sync_qc.get("has_b_frames") or 0),
             shots_assembled=len(state.shots),
             speakers_count=len(speakers_used),
+            real_ai_video_shots=real_ai_video_shots,
+            fallback_preview_shots=fallback_preview_shots,
+            is_true_video_drama=is_true_video_drama,
+            production_tier_label=production_tier_label,
         )
         state.episode_renders.insert(0, rec)
         save_drama_state(settings, state)

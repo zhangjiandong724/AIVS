@@ -1270,6 +1270,11 @@ export const api = {
     request<{ shot_id: string; shot_no: number; mode: string; workflow_graph: Record<string, unknown> }>(
       `/api/v1/projects/${projectId}/drama/shots/${shotId}/comfyui-workflow`
     ),
+  submitDramaGenerateKeyframes: (projectId: string, body?: { overwrite_existing?: boolean }) =>
+    request<{ job_id: string; status: string; project_id: string; sse_url: string }>(
+      `/api/v1/projects/${projectId}/drama/generate-keyframes`,
+      { method: "POST", body: JSON.stringify(body || { overwrite_existing: false }) }
+    ),
   submitDramaGenerateVideos: (
     projectId: string,
     body?: { shot_ids?: string[]; allow_local_fallback?: boolean }

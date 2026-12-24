@@ -33,9 +33,9 @@ import type {
 type DramaSubTab = "assets" | "storyboard" | "videos" | "editor";
 
 const CHANNEL_LABELS: Record<DramaGenerationChannel, string> = {
-  comfyui_i2v: "轨道 1 · ComfyUI 图生视频 (Wan2.2 I2V)",
-  comfyui_t2v: "轨道 1 · ComfyUI 文生视频 (Wan2.2 T2V)",
-  director3d_ref: "轨道 1 · 3D 导演台白模锁镜 (VACE)",
+  comfyui_i2v: "轨道 1 · 本机 ComfyUI 图生视频 (MiniMax H3 / Wan2.2 I2V)",
+  comfyui_t2v: "轨道 1 · 本机 ComfyUI 文生视频 (MiniMax H3 / Wan2.2 T2V)",
+  director3d_ref: "轨道 1 · 3D 导演台白模锁镜 (VACE / H3)",
   cloud_i2v: "轨道 2 · 云端聚合站图生视频 (I2V)",
   cloud_t2v: "轨道 2 · 云端聚合站文生视频 (T2V)",
 };
@@ -136,6 +136,16 @@ export function DramaStudioPanel({
       onNotify(err instanceof Error ? err.message : "初始化短剧剧本失败", "error");
     } finally {
       setBootstrapping(false);
+    }
+  };
+
+  const handleGenerateKeyframes = async (overwrite = false) => {
+    try {
+      setJobMessage("正在调用本机 ComfyUI Qwen-Image 2.1 生成角色定妆图与逐镜保脸独立首帧...");
+      const res = await api.submitDramaGenerateKeyframes(project.id, { overwrite_existing: overwrite });
+      pollJob(res.job_id, "角色定妆图与全集独立电影首帧已全部由本机 Qwen-Image 2.1 生成！", "storyboard");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "派发首帧生成失败", "error");
     }
   };
 
@@ -398,14 +408,27 @@ export function DramaStudioPanel({
               })}
             </div>
 
-            <button
-              type="button"
-              disabled={bootstrapping}
-              onClick={() => void handleBootstrap()}
-              className="text-[12px] text-[var(--text-muted)] hover:text-[var(--accent-bright)]"
-            >
-              重新生成第 1 集结构
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {dual?.comfyui.qwen_image_ready && (
+                <button
+                  type="button"
+                  disabled={Boolean(activeJobId)}
+                  onClick={() => void handleGenerateKeyframes(false)}
+                  className="btn-mercury inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold disabled:opacity-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Qwen2.1 生成角色与独立首帧
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={bootstrapping}
+                onClick={() => void handleBootstrap()}
+                className="text-[12px] text-[var(--text-muted)] hover:text-[var(--accent-bright)]"
+              >
+                重新生成第 1 集结构
+              </button>
+            </div>
           </div>
 
           {/* 工段 01：角色多视图资产 + 场景资产 + 道具资产 */}
@@ -848,8 +871,14 @@ export function DramaStudioPanel({
                       <div className="flex flex-col justify-between space-y-4">
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
-                              短剧成片已质检通过
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                ep.is_true_video_drama
+                                  ? "bg-emerald-500/20 text-emerald-300"
+                                  : "bg-amber-500/20 text-amber-300"
+                              }`}
+                            >
+                              {ep.production_tier_label || (ep.is_true_video_drama ? "真 AI 动态电影短剧" : "静态故事板预演")}
                             </span>
                             <span className="text-[15px] font-semibold text-[var(--text-primary)]">
                               {ep.episode_title}

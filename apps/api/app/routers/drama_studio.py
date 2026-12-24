@@ -71,6 +71,10 @@ class DramaGenerateVideosRequest(BaseModel):
     allow_local_fallback: bool = True
 
 
+class DramaGenerateKeyframesRequest(BaseModel):
+    overwrite_existing: bool = False
+
+
 def _get_project_or_404(db: Session, project_id: str) -> Project:
     proj = db.get(Project, project_id)
     if not proj:
@@ -228,6 +232,36 @@ def export_shot_comfyui_workflow(
         "shot_no": shot.shot_no,
         "mode": mode,
         "workflow_graph": wf,
+    }
+
+
+@router.post(
+    "/generate-keyframes",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="调用本机 ComfyUI Qwen-Image 2.1 一键生成角色定妆图 + 逐镜保脸独立电影首帧",
+)
+def submit_drama_keyframes_generation(
+    project_id: str,
+    payload: DramaGenerateKeyframesRequest,
+    db: Session = Depends(get_db),
+    job_engine: JobEngine = Depends(get_job_engine),
+) -> dict[str, Any]:
+    project = _get_project_or_404(db, project_id)
+    job = job_engine.enqueue(
+        job_type="drama_generate_keyframes",
+        project_id=project.id,
+        requires_local_gpu=False,
+        payload={
+            "project_id": project.id,
+            "overwrite_existing": payload.overwrite_existing,
+        },
+        max_retries=0,
+    )
+    return {
+        "job_id": job.id,
+        "status": job.status,
+        "project_id": project.id,
+        "sse_url": f"/api/v1/jobs/events?job_id={job.id}",
     }
 
 

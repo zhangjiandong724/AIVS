@@ -6,7 +6,12 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 
-from app.core.comfyui_video_workflows import compile_wan_video_workflow_graph
+from app.core.comfyui_video_workflows import (
+    compile_minimax_h3_video_workflow_graph,
+    compile_qwen_image_21_workflow_graph,
+    compile_wan_video_workflow_graph,
+    snap_h3_frame_count,
+)
 
 
 def _make_still(path: Path, bg: tuple[int, int, int], accent: tuple[int, int, int]) -> Path:
@@ -47,11 +52,39 @@ def test_comfyui_wan_i2v_and_t2v_workflow_compilation() -> None:
     )
     assert "WanVideoEmptyEmbeds" in {node["class_type"] for node in wf_t2v.values()}
 
+    # 验证本机已实测的 MiniMax H3 (8步 Turbo LoRA) + Qwen-Image 2.1 工作流编译
+    assert snap_h3_frame_count(56) == 56
+    assert snap_h3_frame_count(70) == 73
+    wf_h3 = compile_minimax_h3_video_workflow_graph(
+        mode="comfyui_i2v",
+        prompt="Ying Zheng draws bronze sword in heavy rain",
+        first_frame_filename="shot01.png",
+        width=480,
+        height=832,
+        num_frames=73,
+    )
+    assert {"UNETLoader", "CLIPLoader", "MiniMaxH3ImageToVideo", "LoraLoaderModelOnly", "SaveVideo"}.issubset(
+        {n["class_type"] for n in wf_h3.values()}
+    )
+    assert wf_h3["5"]["inputs"]["length"] == 73
+    assert "first_frame" in wf_h3["5"]["inputs"]
+
+    wf_qwen = compile_qwen_image_21_workflow_graph(
+        prompt="Qin King portrait",
+        reference_image_filename="char_yz.png",
+        width=736,
+        height=1280,
+    )
+    assert wf_qwen["7"]["inputs"]["cfg"] == 1.0
+    assert "图片列表" in wf_qwen["6"]["inputs"]
+
 
 def test_drama_studio_v4_full_pipeline_characters_shots_videos_and_assembly(
     client: TestClient,
     tmp_path: Path,
 ) -> None:
+    # 隔离测试端口，防止本机运行 ComfyUI 时触发耗时真扩散渲染
+    client.app.state.settings.comfyui_base_url = "http://127.0.0.1:18199"
     """
     AIVS 4.0 真·短剧全流程端到端验证：
     1. 立项《始皇帝》短剧 → Bootstrap 建出 3 角色(独立声线)、3 场景、1 核心道具、3 场开场站位与 8 个 10 字段细节分镜卡；
@@ -165,6 +198,10 @@ def test_drama_studio_v4_full_pipeline_characters_shots_videos_and_assembly(
     assert ep["shots_assembled"] == 8
     assert ep["speakers_count"] == 3  # 嬴政 + 吕不韦 + 蒙恬 3 位独立角色对白
     assert ep["has_b_frames"] == 0
+    # 红队防造假核验：在未连接真扩散视频引擎时，绝不允许冒充「真 AI 动态短剧」
+    assert ep["is_true_video_drama"] is False
+    assert ep["real_ai_video_shots"] == 0
+    assert "静态故事板预演" in ep["production_tier_label"]
     stream = client.get(ep["stream_url"])
     assert stream.status_code in (200, 206)
     assert len(stream.content) > 20_000
