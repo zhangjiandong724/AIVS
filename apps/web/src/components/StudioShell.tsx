@@ -11,6 +11,7 @@ import {
   FolderOpen,
   HardDrive,
   Home,
+  KeyRound,
   Plus,
   Sparkles,
   Wand2,
@@ -18,6 +19,7 @@ import {
 import { API_BASE, api } from "@/lib/api";
 import { formatCny } from "@/lib/labels";
 import type {
+  ApiKeyVaultOverview,
   BlueprintType,
   ClientOrderItem,
   HealthResponse,
@@ -30,6 +32,7 @@ import type {
   ProvidersOverview,
   SkillRecipeItem,
 } from "@/lib/types";
+import { ApiKeyVaultDrawer } from "./ApiKeyVaultDrawer";
 import { Director3DView } from "./Director3DView";
 import { JobsMonitorView } from "./JobsMonitorView";
 import { MediaCenterView } from "./MediaCenterView";
@@ -127,6 +130,7 @@ export function StudioShell() {
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [queueStatus, setQueueStatus] = useState<JobQueueStatus | null>(null);
   const [providersOverview, setProvidersOverview] = useState<ProvidersOverview | null>(null);
+  const [vaultOverview, setVaultOverview] = useState<ApiKeyVaultOverview | null>(null);
   const [skills, setSkills] = useState<SkillRecipeItem[]>([]);
   const [mountedSkillIds, setMountedSkillIds] = useState<string[]>([
     "skill-commercial-lighting",
@@ -138,8 +142,9 @@ export function StudioShell() {
   const [sseConnected, setSseConnected] = useState(false);
   const [detailRefreshNonce, setDetailRefreshNonce] = useState(0);
 
-  // 快捷文件抽屉与业务弹窗
+  // 快捷文件抽屉、API 密钥抽屉与业务弹窗
   const [fileDrawerOpen, setFileDrawerOpen] = useState(false);
+  const [keyVaultDrawerOpen, setKeyVaultDrawerOpen] = useState(false);
   const [newProjectBp, setNewProjectBp] = useState<BlueprintType | null>(null);
   const [newBibleProjectId, setNewBibleProjectId] = useState<string | null>(null);
   const [newOrderOpen, setNewOrderOpen] = useState(false);
@@ -180,7 +185,7 @@ export function StudioShell() {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [h, pList, mList, oList, jList, qStat, pOv, skRes] = await Promise.all([
+      const [h, pList, mList, oList, jList, qStat, pOv, skRes, vOv] = await Promise.all([
         api.getHealth(),
         api.listProjects(),
         api.listMedia(),
@@ -189,6 +194,7 @@ export function StudioShell() {
         api.getQueueStatus(),
         api.listProviders().catch(() => null),
         api.listSkills().catch(() => null),
+        api.getApiKeyVault().catch(() => null),
       ]);
       setHealth(h);
       setProjects(pList);
@@ -198,6 +204,7 @@ export function StudioShell() {
       setQueueStatus(qStat);
       if (pOv) setProvidersOverview(pOv);
       if (skRes) setSkills(skRes.items);
+      if (vOv) setVaultOverview(vOv);
       setConnError(null);
       setDetailRefreshNonce((n) => n + 1);
     } catch (err) {
@@ -288,6 +295,8 @@ export function StudioShell() {
   const totalQuote = orders.reduce((s, o) => s + o.financials.quote_cny, 0);
   const totalSpent = orders.reduce((s, o) => s + o.financials.spent_cny, 0);
   const gpu = health?.toolchain.gpu;
+  const liveCloudSlots = vaultOverview?.live_cloud_slot_count ?? 0;
+  const savedVaultCount = vaultOverview?.total_profiles ?? 0;
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
@@ -312,6 +321,8 @@ export function StudioShell() {
           onOpenAddCostModal={(projectId, stage) => setAddCostTarget({ projectId, stage })}
           onOpenRaiseBudgetModal={(proj) => setRaiseBudgetProject(proj)}
           onOpenFileDrawer={() => setFileDrawerOpen(true)}
+          onOpenKeyVaultDrawer={() => setKeyVaultDrawerOpen(true)}
+          liveCloudSlotCount={liveCloudSlots}
           onOpenDirector3D={() => {
             setActiveProjectId(null);
             setNavId("director3d");
@@ -399,16 +410,43 @@ export function StudioShell() {
               })}
             </div>
 
-            {/* 轨底：快捷文件抽屉入口 */}
-            <button
-              type="button"
-              onClick={() => setFileDrawerOpen(true)}
-              title="快捷存 / 调本地文件"
-              className="flex w-[58px] flex-col items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-2 text-[var(--text-muted)] transition-colors hover:border-[var(--accent-border)] hover:text-[var(--accent-bright)]"
-            >
-              <FolderOpen className="h-4 w-4 text-[var(--accent)]" />
-              <span className="text-[10px]">文件</span>
-            </button>
+            {/* 轨底：API 密钥仓 & 快捷文件抽屉入口 */}
+            <div className="flex w-full flex-col items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setKeyVaultDrawerOpen(true)}
+                title="展开 API 密钥列表与多厂商一键切换"
+                className={`relative flex w-[58px] flex-col items-center gap-1 rounded-xl border py-2 transition-colors ${
+                  keyVaultDrawerOpen || liveCloudSlots > 0
+                    ? "border-emerald-500/45 bg-emerald-500/[0.08] text-emerald-300"
+                    : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:border-[var(--accent-border)] hover:text-[var(--accent-bright)]"
+                }`}
+              >
+                <KeyRound
+                  className={`h-4 w-4 ${liveCloudSlots > 0 ? "text-emerald-400" : "text-[var(--accent)]"}`}
+                />
+                <span className="text-[10px]">API 密钥</span>
+                {liveCloudSlots > 0 ? (
+                  <span className="tabular absolute right-1 top-1 grid h-3.5 min-w-[14px] place-items-center rounded-full bg-emerald-400 px-1 text-[8.5px] font-bold text-[#052016]">
+                    {liveCloudSlots}
+                  </span>
+                ) : savedVaultCount > 0 ? (
+                  <span className="tabular absolute right-1 top-1 grid h-3.5 min-w-[14px] place-items-center rounded-full bg-white/15 px-1 text-[8.5px] font-semibold text-[var(--text-primary)]">
+                    {savedVaultCount}
+                  </span>
+                ) : null}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setFileDrawerOpen(true)}
+                title="快捷存 / 调本地文件"
+                className="flex w-[58px] flex-col items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] py-2 text-[var(--text-muted)] transition-colors hover:border-[var(--accent-border)] hover:text-[var(--accent-bright)]"
+              >
+                <FolderOpen className="h-4 w-4 text-[var(--accent)]" />
+                <span className="text-[10px]">文件</span>
+              </button>
+            </div>
           </aside>
 
           {/* 右侧主内容区（含轻薄 50px 顶栏） */}
@@ -488,6 +526,31 @@ export function StudioShell() {
               </div>
 
               <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="topbar-api-key-btn"
+                  onClick={() => setKeyVaultDrawerOpen(true)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-[12.5px] font-medium transition-all ${
+                    liveCloudSlots > 0
+                      ? "border-emerald-500/45 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20"
+                      : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      liveCloudSlots > 0 ? "bg-emerald-400" : "bg-[var(--accent)]"
+                    }`}
+                  />
+                  <KeyRound className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span>API 密钥</span>
+                  <span className="hidden rounded bg-white/[0.06] px-1.5 py-0.2 text-[10.5px] text-[var(--text-muted)] sm:inline">
+                    {liveCloudSlots > 0
+                      ? `云端 ${liveCloudSlots}/6`
+                      : savedVaultCount > 0
+                        ? `${savedVaultCount} 组已存`
+                        : "本地免费"}
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setFileDrawerOpen(true)}
@@ -783,6 +846,20 @@ export function StudioShell() {
           setActiveProjectId(null);
           setNavId("assets");
           setAssetsSubTab("media");
+        }}
+        onNotify={notify}
+      />
+
+      {/* 全局 API Key 多厂商档案抽屉（顶栏 / 侧边栏一键展开） */}
+      <ApiKeyVaultDrawer
+        open={keyVaultDrawerOpen}
+        initialOverview={vaultOverview}
+        onClose={() => setKeyVaultDrawerOpen(false)}
+        onVaultUpdated={(ov) => setVaultOverview(ov)}
+        onRefreshAll={refreshAll}
+        onOpenModelsHub={() => {
+          setActiveProjectId(null);
+          setNavId("models");
         }}
         onNotify={notify}
       />

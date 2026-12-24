@@ -1315,33 +1315,91 @@ class HttpVideoRouterAdapter(VideoAdapter):
         t0 = time.perf_counter()
         safe_dur = max(1.5, min(10.0, duration_s))
         res_map = {"draft_720p": "720p", "standard_1080p": "1080p", "hero_4k": "4k"}
-        payload: dict[str, Any] = {
-            "model": self.model_name,
-            "prompt": prompt,
-            "duration": int(round(safe_dur)),
-            "resolution": res_map.get(tier, "720p"),
-        }
-        if first_frame and first_frame.is_file():
-            b64_f = base64.b64encode(first_frame.read_bytes()).decode("ascii")
-            payload["image"] = f"data:image/png;base64,{b64_f}"
-            payload["first_frame_image"] = payload["image"]
-        if last_frame and last_frame.is_file():
-            b64_l = base64.b64encode(last_frame.read_bytes()).decode("ascii")
-            payload["tail_image"] = f"data:image/png;base64,{b64_l}"
-            payload["last_frame_image"] = payload["tail_image"]
+        from app.core.cinema_camera import extract_camera_motion_from_prompt
+
+        motion_hint = extract_camera_motion_from_prompt(prompt)
+        b64_first = (
+            f"data:image/png;base64,{base64.b64encode(first_frame.read_bytes()).decode('ascii')}"
+            if first_frame and first_frame.is_file()
+            else None
+        )
+        b64_last = (
+            f"data:image/png;base64,{base64.b64encode(last_frame.read_bytes()).decode('ascii')}"
+            if last_frame and last_frame.is_file()
+            else None
+        )
+
+        # 按主流真实厂商官方异步协议自适应路由（火山方舟 Seedance / 可灵 Kling / 通用聚合网关）
+        prov_l = (self.provider_name or "").lower()
+        if prov_l in ("seedance", "volcengine_ark"):
+            submit_url = f"{self.base_url}/contents/generations/tasks"
+            poll_url_tpl = f"{self.base_url}/contents/generations/tasks/{{task_id}}"
+            content_items: list[dict[str, Any]] = [{"type": "text", "text": f"{prompt} --dur {int(round(safe_dur))}"}]
+            if b64_first:
+                content_items.append({"type": "image_url", "image_url": {"url": b64_first}, "role": "first_frame"})
+            if b64_last:
+                content_items.append({"type": "image_url", "image_url": {"url": b64_last}, "role": "last_frame"})
+            payload: dict[str, Any] = {"model": self.model_name, "content": content_items}
+        elif prov_l == "kling":
+            is_i2v = bool(b64_first)
+            ep = "image2video" if is_i2v else "text2video"
+            submit_url = f"{self.base_url}/videos/{ep}"
+            poll_url_tpl = f"{self.base_url}/videos/{ep}/{{task_id}}"
+            payload = {
+                "model_name": self.model_name,
+                "prompt": prompt,
+                "duration": "5" if safe_dur <= 5.5 else "10",
+                "mode": "pro" if tier in ("standard_1080p", "hero_4k") else "std",
+            }
+            if b64_first:
+                payload["image"] = b64_first
+            if b64_last:
+                payload["image_tail"] = b64_last
+            if motion_hint:
+                cam_type = "simple"
+                cfg: dict[str, Any] = {}
+                if "平推" in motion_hint or "横移" in motion_hint or "摇" in motion_hint:
+                    cfg["horizontal"] = -5 if "右→左" in motion_hint else 5
+                elif "拉远" in motion_hint:
+                    cfg["zoom"] = -5
+                elif "环绕" in motion_hint:
+                    cfg["pan"] = 5
+                else:
+                    cfg["zoom"] = 5
+                payload["camera_control"] = {"type": cam_type, "config": cfg}
+        else:
+            submit_url = f"{self.base_url}/videos/generations"
+            poll_url_tpl = f"{self.base_url}/videos/generations/{{task_id}}"
+            payload = {
+                "model": self.model_name,
+                "prompt": prompt,
+                "duration": int(round(safe_dur)),
+                "resolution": res_map.get(tier, "720p"),
+            }
+            if b64_first:
+                payload["image"] = b64_first
+                payload["first_frame_image"] = b64_first
+            if b64_last:
+                payload["tail_image"] = b64_last
+                payload["last_frame_image"] = b64_last
 
         headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
         video_bytes: bytes | None = None
         async with httpx.AsyncClient(timeout=120.0) as client:
-            resp = await client.post(f"{self.base_url}/videos/generations", headers=headers, json=payload)
+            resp = await client.post(submit_url, headers=headers, json=payload)
             if resp.status_code >= 400:
                 raise ProviderInvocationError(
                     "video", self.provider_name, self.model_name, resp.text[:300], http_status=resp.status_code
                 )
             data = resp.json()
+            inner = data.get("data") if isinstance(data.get("data"), dict) else {}
             # 1) 同步直接返回 video_url
-            direct_url = data.get("video_url") or ((data.get("data") or [{}])[0].get("url") if isinstance(data.get("data"), list) else None)
-            task_id = data.get("task_id") or data.get("id")
+            direct_url = (
+                data.get("video_url")
+                or (data.get("content") or {}).get("video_url")
+                or ((data.get("data") or [{}])[0].get("url") if isinstance(data.get("data"), list) else None)
+            )
+            task_id = data.get("task_id") or data.get("id") or inner.get("task_id")
             if direct_url:
                 dl = await client.get(direct_url)
                 dl.raise_for_status()
@@ -1351,13 +1409,20 @@ class HttpVideoRouterAdapter(VideoAdapter):
                 deadline = time.perf_counter() + 240.0
                 while time.perf_counter() < deadline:
                     await asyncio.sleep(3.0)
-                    poll = await client.get(f"{self.base_url}/videos/generations/{task_id}", headers=headers)
+                    poll = await client.get(poll_url_tpl.format(task_id=task_id), headers=headers)
                     if poll.status_code >= 400:
                         continue
                     pdata = poll.json()
-                    st = str(pdata.get("status") or "").lower()
-                    if st in ("succeeded", "completed", "success"):
-                        vurl = pdata.get("video_url") or (pdata.get("output") or {}).get("video_url")
+                    pinner = pdata.get("data") if isinstance(pdata.get("data"), dict) else {}
+                    st = str(pdata.get("status") or pinner.get("task_status") or "").lower()
+                    if st in ("succeeded", "completed", "success", "succeed"):
+                        kling_videos = (pinner.get("task_result") or {}).get("videos") or []
+                        vurl = (
+                            pdata.get("video_url")
+                            or (pdata.get("content") or {}).get("video_url")
+                            or (pdata.get("output") or {}).get("video_url")
+                            or (kling_videos[0].get("url") if kling_videos else None)
+                        )
                         if vurl:
                             dl = await client.get(vurl)
                             dl.raise_for_status()
@@ -1365,7 +1430,7 @@ class HttpVideoRouterAdapter(VideoAdapter):
                             break
                     elif st in ("failed", "error", "cancelled"):
                         raise ProviderInvocationError(
-                            "video", self.provider_name, self.model_name, str(pdata.get("error") or f"任务失败: {st}")
+                            "video", self.provider_name, self.model_name, str(pdata.get("error") or pinner.get("task_status_msg") or f"任务失败: {st}")
                         )
 
         if not video_bytes:

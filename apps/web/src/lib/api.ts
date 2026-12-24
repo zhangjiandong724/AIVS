@@ -3,6 +3,7 @@ import type {
   AigcCompliancePolicyItem,
   AnimaticOverviewResponse,
   AnimaticRenderRecord,
+  ApiKeyVaultOverview,
   ComfyTemplatesResponse,
   CommercialDashboardResponse,
   GPUStudioStatusResponse,
@@ -80,6 +81,7 @@ import type {
   ShortDramaEpisodeRunItem,
   TalkingHeadRunItem,
   TimelineOverviewResponse,
+  VaultProfileItem,
   ViralABMatrixRunItem,
 } from "./types";
 
@@ -1034,5 +1036,50 @@ export const api = {
     request<AigcCompliancePolicyItem>(`/api/v1/commercial/projects/${projectId}/aigc-compliance`, {
       method: "PUT",
       body: JSON.stringify(body),
+    }),
+
+  // API Key 多厂商档案库（顶栏/侧边栏展开管理）
+  getApiKeyVault: () => request<ApiKeyVaultOverview>("/api/v1/providers/vault"),
+  saveApiKeyProfile: (body: {
+    profile_id?: string | null;
+    label: string;
+    vendor_id: string;
+    base_url?: string;
+    api_key?: string | null;
+    supported_slots?: ProviderSlot[];
+    default_models?: Record<string, string>;
+    routing_strategy?: RoutingStrategy;
+    notes?: string;
+  }) =>
+    request<{ profile: VaultProfileItem; overview: ApiKeyVaultOverview }>("/api/v1/providers/vault", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteApiKeyProfile: (profileId: string) =>
+    request<{ deleted_id: string; remaining_count: number; overview: ApiKeyVaultOverview }>(
+      `/api/v1/providers/vault/${profileId}`,
+      { method: "DELETE" }
+    ),
+  activateApiKeyProfile: (
+    profileId: string,
+    body?: {
+      slots?: ProviderSlot[];
+      model_overrides?: Record<string, string>;
+      routing_strategy?: RoutingStrategy;
+    }
+  ) =>
+    request<{
+      activated_profile_id: string;
+      activated_label: string;
+      activated_slots: ProviderSlot[];
+      overview: ApiKeyVaultOverview;
+    }>(`/api/v1/providers/vault/${profileId}/activate`, {
+      method: "POST",
+      body: JSON.stringify(body || {}),
+    }),
+  resetApiKeyVaultToLocal: (slots?: ProviderSlot[]) =>
+    request<ApiKeyVaultOverview>("/api/v1/providers/vault/reset-local", {
+      method: "POST",
+      body: JSON.stringify(slots ? { slots } : {}),
     }),
 };

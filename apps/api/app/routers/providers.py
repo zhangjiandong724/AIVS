@@ -8,6 +8,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.budget import BudgetReservationRegistry, get_budget_snapshot
+from app.core.key_vault import (
+    activate_vault_profile,
+    delete_vault_profile,
+    get_vault_overview,
+    reset_slots_to_local,
+    upsert_vault_profile,
+)
 from app.deps import (
     get_db,
     get_provider_gateway,
@@ -57,6 +64,91 @@ class SandboxLlmBriefSchema(BaseModel):
     hook_3s: str = Field(..., min_length=4, max_length=200)
     visual_cue: str = Field(..., min_length=4, max_length=200)
     compliance_safe: bool = True
+
+
+class VaultProfileUpsertRequest(BaseModel):
+    profile_id: str | None = Field(default=None, max_length=60)
+    label: str = Field(..., min_length=1, max_length=80)
+    vendor_id: str = Field(..., min_length=1, max_length=60)
+    base_url: str = Field(default="", max_length=300)
+    api_key: str | None = Field(default=None, max_length=400)
+    supported_slots: list[ProviderSlot] | None = None
+    default_models: dict[str, str] | None = None
+    routing_strategy: Literal["local_first", "stable", "price", "speed", "quality"] = "stable"
+    notes: str = Field(default="", max_length=300)
+
+
+class VaultProfileActivateRequest(BaseModel):
+    slots: list[ProviderSlot] | None = None
+    model_overrides: dict[str, str] | None = None
+    routing_strategy: Literal["local_first", "stable", "price", "speed", "quality"] | None = None
+
+
+class VaultResetLocalRequest(BaseModel):
+    slots: list[ProviderSlot] | None = None
+
+
+@router.get("/vault", summary="获取 API Key 供应商档案列表、9 大厂商预置目录与当前 6 槽位接入态")
+def read_api_key_vault(
+    registry: ProviderRegistry = Depends(get_provider_registry),
+) -> dict[str, Any]:
+    return get_vault_overview(registry)
+
+
+@router.post("/vault", summary="新增或更新一条 API Key 供应商档案（仅存本机 storage，返回自动脱敏）")
+def save_api_key_vault_profile(
+    payload: VaultProfileUpsertRequest,
+    registry: ProviderRegistry = Depends(get_provider_registry),
+) -> dict[str, Any]:
+    prof = upsert_vault_profile(
+        registry,
+        profile_id=payload.profile_id,
+        label=payload.label,
+        vendor_id=payload.vendor_id,
+        base_url=payload.base_url,
+        api_key=payload.api_key,
+        supported_slots=payload.supported_slots,
+        default_models=payload.default_models,
+        routing_strategy=payload.routing_strategy,
+        notes=payload.notes,
+    )
+    return {
+        "profile": prof.model_dump(),
+        "overview": get_vault_overview(registry),
+    }
+
+
+@router.delete("/vault/{profile_id}", summary="删除指定 API Key 供应商档案")
+def remove_api_key_vault_profile(
+    profile_id: str,
+    registry: ProviderRegistry = Depends(get_provider_registry),
+) -> dict[str, Any]:
+    res = delete_vault_profile(registry, profile_id)
+    res["overview"] = get_vault_overview(registry)
+    return res
+
+
+@router.post("/vault/{profile_id}/activate", summary="将指定 API Key 档案一键应用到单个/多个/全模态槽位")
+def activate_api_key_vault_profile(
+    profile_id: str,
+    payload: VaultProfileActivateRequest,
+    registry: ProviderRegistry = Depends(get_provider_registry),
+) -> dict[str, Any]:
+    return activate_vault_profile(
+        registry,
+        profile_id=profile_id,
+        slots=payload.slots,
+        model_overrides=payload.model_overrides,
+        routing_strategy=payload.routing_strategy,
+    )
+
+
+@router.post("/vault/reset-local", summary="一键切回全本地零成本模式（保留档案库内所有已存 API Key）")
+def reset_api_key_vault_to_local(
+    payload: VaultResetLocalRequest,
+    registry: ProviderRegistry = Depends(get_provider_registry),
+) -> dict[str, Any]:
+    return reset_slots_to_local(registry, slots=payload.slots)
 
 
 @router.get("", summary="获取六大 ProviderAdapter 实时路由、单价与全局在途预占状态")

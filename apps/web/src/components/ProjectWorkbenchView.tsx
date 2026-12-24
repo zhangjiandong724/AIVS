@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Copy,
   FolderOpen,
+  KeyRound,
   Lock,
   Music,
   PanelRightClose,
@@ -84,6 +85,8 @@ interface ProjectWorkbenchViewProps {
   onOpenAddCostModal: (projectId: string, stage: ProjectStage) => void;
   onOpenRaiseBudgetModal: (project: ProjectItem) => void;
   onOpenFileDrawer: () => void;
+  onOpenKeyVaultDrawer?: () => void;
+  liveCloudSlotCount?: number;
   onOpenDirector3D?: () => void;
   onOpenSkillHub?: () => void;
   onNavigateMedia: () => void;
@@ -110,6 +113,8 @@ export function ProjectWorkbenchView({
   onOpenAddCostModal,
   onOpenRaiseBudgetModal,
   onOpenFileDrawer,
+  onOpenKeyVaultDrawer,
+  liveCloudSlotCount = 0,
   onOpenDirector3D,
   onOpenSkillHub,
   onNavigateMedia,
@@ -684,6 +689,20 @@ export function ProjectWorkbenchView({
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--ok)]" />
             {STAGE_LABELS[project.stage]}
           </span>
+          {onOpenKeyVaultDrawer && (
+            <button
+              type="button"
+              onClick={onOpenKeyVaultDrawer}
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 py-1 text-[12.5px] font-medium transition-colors ${
+                liveCloudSlotCount > 0
+                  ? "border-emerald-500/45 bg-emerald-500/12 text-emerald-300 hover:bg-emerald-500/20"
+                  : "border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--accent-border)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <KeyRound className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+              API 密钥{liveCloudSlotCount > 0 ? ` (${liveCloudSlotCount})` : ""}
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenFileDrawer}

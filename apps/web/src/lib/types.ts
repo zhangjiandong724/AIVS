@@ -1794,3 +1794,43 @@ export interface CommercialDashboardResponse {
   aigc_enabled_projects: number;
   projects: ProjectCommercialMetricsItem[];
 }
+
+// API Key 多厂商档案库（顶栏/侧边栏一键展开任意切换）
+export interface ApiVendorSpec {
+  vendor_id: string;
+  name: string;
+  category: string;
+  badge: string;
+  description: string;
+  default_base_url: string;
+  docs_hint: string;
+  supported_slots: ProviderSlot[];
+  provider_by_slot: Record<string, string>;
+  default_models: Record<string, string>;
+}
+
+export interface VaultProfileItem {
+  id: string;
+  label: string;
+  vendor_id: string;
+  vendor_name: string;
+  base_url: string;
+  has_api_key: boolean;
+  api_key_masked: string | null;
+  supported_slots: ProviderSlot[];
+  default_models: Record<string, string>;
+  routing_strategy: RoutingStrategy;
+  notes: string;
+  active_slots: ProviderSlot[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ApiKeyVaultOverview {
+  vendors: ApiVendorSpec[];
+  profiles: VaultProfileItem[];
+  slots: ProviderSlotInfo[];
+  live_cloud_slot_count: number;
+  total_profiles: number;
+  vault_file: string;
+}
