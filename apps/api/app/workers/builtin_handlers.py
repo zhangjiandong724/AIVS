@@ -13,8 +13,10 @@ from app.core.compliance import _collect_project_media_ids, evaluate_compliance_
 from app.core.creative_director_v3 import run_hybrid_production_pipeline
 from app.core.drama_studio import (
     run_drama_episode_assembly,
+    run_drama_full_auto_pipeline,
     run_drama_keyframes_generation,
     run_drama_shots_video_generation,
+    run_drama_voices_generation,
 )
 from app.core.job_engine import JobContext, JobEngine
 from app.core.master_packager import run_master_packaging_render_pipeline
@@ -569,6 +571,48 @@ def _make_drama_generate_keyframes_handler(vram_arbiter: VRAMLeaseManager | None
     return handle_drama_generate_keyframes
 
 
+def handle_drama_generate_voices(payload: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+    project_id = str(payload.get("project_id") or ctx.project_id or "").strip()
+    if not project_id:
+        raise ValueError("payload 缺少必填字段 project_id")
+    raw_shot_ids = payload.get("shot_ids")
+    shot_ids = [str(x) for x in raw_shot_ids] if isinstance(raw_shot_ids, list) and raw_shot_ids else None
+    return run_drama_voices_generation(
+        job_id=ctx.job_id,
+        project_id=project_id,
+        shot_ids=shot_ids,
+        overwrite_existing=bool(payload.get("overwrite_existing", True)),
+        db_manager=ctx.db_manager,
+        settings=ctx.settings,
+        report_progress=ctx.report_progress,
+        check_cancelled=ctx.check_cancelled,
+    )
+
+
+def _make_drama_full_auto_handler(
+    provider_gateway: BillableProviderGateway,
+    vram_arbiter: VRAMLeaseManager | None,
+):
+    def handle_drama_full_auto_pipeline(payload: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+        project_id = str(payload.get("project_id") or ctx.project_id or "").strip()
+        if not project_id:
+            raise ValueError("payload 缺少必填字段 project_id")
+        return run_drama_full_auto_pipeline(
+            job_id=ctx.job_id,
+            project_id=project_id,
+            overwrite_voices=bool(payload.get("overwrite_voices", True)),
+            allow_local_fallback=bool(payload.get("allow_local_fallback", True)),
+            db_manager=ctx.db_manager,
+            settings=ctx.settings,
+            provider_gateway=provider_gateway,
+            vram_arbiter=vram_arbiter,
+            report_progress=ctx.report_progress,
+            check_cancelled=ctx.check_cancelled,
+        )
+
+    return handle_drama_full_auto_pipeline
+
+
 def handle_drama_assemble_episode(payload: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
     project_id = str(payload.get("project_id") or ctx.project_id or "").strip()
     if not project_id:
@@ -594,11 +638,16 @@ def register_builtin_handlers(
     engine.register_handler("synthetic_workload", handle_synthetic_workload)
     engine.register_handler("timeline_audio_mix", handle_timeline_audio_mix)
     engine.register_handler("drama_assemble_episode", handle_drama_assemble_episode)
+    engine.register_handler("drama_generate_voices", handle_drama_generate_voices)
     engine.register_handler(
         "drama_generate_keyframes",
         _make_drama_generate_keyframes_handler(vram_arbiter),
     )
     if provider_gateway is not None:
+        engine.register_handler(
+            "drama_full_auto_pipeline",
+            _make_drama_full_auto_handler(provider_gateway, vram_arbiter),
+        )
         engine.register_handler(
             "drama_generate_videos",
             _make_drama_generate_videos_handler(provider_gateway, vram_arbiter),

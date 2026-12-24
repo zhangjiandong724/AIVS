@@ -30,7 +30,7 @@ import type {
   ProjectItem,
 } from "@/lib/types";
 
-type DramaSubTab = "assets" | "storyboard" | "videos" | "editor";
+type DramaSubTab = "assets" | "storyboard" | "videos" | "voices" | "editor";
 
 const CHANNEL_LABELS: Record<DramaGenerationChannel, string> = {
   comfyui_i2v: "轨道 1 · 本机 ComfyUI 图生视频 (MiniMax H3 / Wan2.2 I2V)",
@@ -162,6 +162,32 @@ export function DramaStudioPanel({
     }
   };
 
+  const handleGenerateVoices = async (shotIds?: string[], overwrite = true) => {
+    try {
+      setJobMessage(shotIds ? "正在重新生成单镜角色情绪配音..." : "正在自动生成全集多角色神经网络中文配音...");
+      const res = await api.submitDramaGenerateVoices(project.id, {
+        shot_ids: shotIds,
+        overwrite_existing: overwrite,
+      });
+      pollJob(res.job_id, "全集多角色配音已完成并自动通过响度质检！可逐句试听或直接剪片成剧。", "voices");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "派发自动配音失败", "error");
+    }
+  };
+
+  const handleRunFullAuto = async () => {
+    try {
+      setJobMessage("已启动全自动一条龙制片：补齐首帧 → 双轨真视频 → 多角色情绪配音 → 无串音精剪成剧...");
+      const res = await api.submitDramaFullAuto(project.id, {
+        overwrite_voices: true,
+        allow_local_fallback: true,
+      });
+      pollJob(res.job_id, "全自动一条龙短剧制片完成（含真视频 + 自动配音 + 成片合成）！", "editor");
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "启动全自动一条龙失败", "error");
+    }
+  };
+
   const handleAssembleEpisode = async () => {
     try {
       setJobMessage("正在执行多角色声线对白配音 + 电影音效 + 视频资产剪片合成...");
@@ -204,6 +230,8 @@ export function DramaStudioPanel({
   const state = overview?.state;
   const dual = overview?.dual_track_status;
   const readyVideoShots = (state?.shots || []).filter((s) => s.video_takes.length > 0).length;
+  const dialogueShots = (state?.shots || []).filter((s) => Boolean(s.dialogue && s.dialogue.trim()));
+  const readyVoiceShots = dialogueShots.filter((s) => Boolean(s.voice_media_id)).length;
   const totalShots = state?.shots.length || 0;
 
   return (
@@ -231,6 +259,17 @@ export function DramaStudioPanel({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {state && (
+              <button
+                type="button"
+                disabled={Boolean(activeJobId)}
+                onClick={() => void handleRunFullAuto()}
+                className="btn-mercury inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                全自动一条龙（含自动配音成剧）
+              </button>
+            )}
             {onOpenDirector3D && (
               <button
                 type="button"
@@ -388,7 +427,8 @@ export function DramaStudioPanel({
                 { id: "assets" as const, icon: Users, label: `01 角色/场景资产 (${state.characters.length + state.scenes.length + state.props.length})` },
                 { id: "storyboard" as const, icon: Clapperboard, label: `02 站位与10字段分镜 (${totalShots})` },
                 { id: "videos" as const, icon: Video, label: `03 双轨视频资产池 (${readyVideoShots}/${totalShots})` },
-                { id: "editor" as const, icon: Scissors, label: `04 视频剪片成剧 (${state.episode_renders.length})` },
+                { id: "voices" as const, icon: Mic, label: `04 自动角色配音台 (${readyVoiceShots}/${dialogueShots.length})` },
+                { id: "editor" as const, icon: Scissors, label: `05 视频剪片成剧 (${state.episode_renders.length})` },
               ].map((t) => {
                 const Icon = t.icon;
                 const active = subTab === t.id;
@@ -817,7 +857,106 @@ export function DramaStudioPanel({
             </div>
           )}
 
-          {/* 工段 04：视频资产剪片合成短剧成片 */}
+          {/* 工段 04：全自动多角色情绪配音台 */}
+          {subTab === "voices" && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-strong)] bg-[#101116] p-4">
+                <div>
+                  <h3 className="flex items-center gap-2 text-[15px] font-semibold text-[var(--text-primary)]">
+                    <Mic className="h-4 w-4 text-emerald-400" />
+                    全自动多角色情绪配音台（Edge-TTS 神经网络声线 + 自动语速情绪 + 响度质检）
+                  </h3>
+                  <p className="mt-1 text-[12px] text-[var(--text-muted)]">
+                    自动按角色绑定独立声线生成清晰无串音中文对白，支持逐句即时试听与单镜重配；剪片合成时自动无缝复用（若缺配音也会自动补齐）。
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={Boolean(activeJobId)}
+                    onClick={() => void handleGenerateVoices(undefined, true)}
+                    className="btn-mercury inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-[12.5px] font-semibold disabled:opacity-50"
+                  >
+                    <Mic className="h-4 w-4" />
+                    一键全集自动配音 ({dialogueShots.length} 句)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(activeJobId) || readyVideoShots < totalShots}
+                    onClick={() => void handleAssembleEpisode()}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-4 py-2 text-[12px] font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-40"
+                  >
+                    <Film className="h-3.5 w-3.5" />
+                    合成无串音短剧成片
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                {state.shots.map((sh) => {
+                  const hasDlg = Boolean(sh.dialogue && sh.dialogue.trim());
+                  return (
+                    <div key={sh.shot_id} className="rounded-xl border border-[var(--border-subtle)] bg-[#101116] p-4 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded bg-white/[0.06] px-2 py-0.5 font-mono text-[11px] text-[var(--accent-bright)]">
+                            镜 #{sh.shot_no}
+                          </span>
+                          <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                            {sh.speaker_name || "纯动作镜"}
+                          </span>
+                          {sh.voice_emotion && sh.voice_emotion !== "auto" && (
+                            <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] text-emerald-300">
+                              {sh.voice_emotion}
+                            </span>
+                          )}
+                        </div>
+                        {hasDlg && (
+                          <button
+                            type="button"
+                            disabled={Boolean(activeJobId)}
+                            onClick={() => void handleGenerateVoices([sh.shot_id], true)}
+                            className="rounded-lg border border-[var(--border-strong)] bg-[#0b0c0e] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] hover:border-emerald-500/50 hover:text-emerald-300 disabled:opacity-40"
+                          >
+                            重新配音
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="rounded-lg border border-[var(--border-subtle)] bg-[#0b0c0e] px-3 py-2 text-[12.5px] text-[var(--text-primary)]">
+                        {hasDlg ? `「${sh.dialogue}」` : "（本镜为宏大动作/战争空镜，由场景拟音 SFX 与史诗战鼓驱动）"}
+                      </div>
+
+                      {hasDlg && sh.voice_stream_url ? (
+                        <div className="space-y-1.5">
+                          <audio
+                            src={mediaAbsoluteUrl(sh.voice_stream_url) || undefined}
+                            controls
+                            preload="metadata"
+                            className="h-9 w-full"
+                          />
+                          <div className="flex flex-wrap items-center justify-between text-[11px] text-[var(--text-muted)]">
+                            <span className="text-emerald-300">
+                              ✓ {sh.voice_engine || "edge-tts-neural"} · 语速 {sh.voice_speed ?? 0.96}x
+                            </span>
+                            <span className="tabular font-mono">
+                              {((sh.voice_duration_ms || 0) / 1000).toFixed(2)}s · 实测 {sh.voice_rms_db ?? -15.0} dB
+                            </span>
+                          </div>
+                        </div>
+                      ) : hasDlg ? (
+                        <div className="rounded-lg border border-dashed border-amber-500/35 bg-amber-500/5 px-3 py-2 text-[11.5px] text-amber-300">
+                          尚未生成独立配音文件（点击上方「一键全集自动配音」或「全自动一条龙」立即合成）
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* 工段 05：视频资产剪片合成短剧成片 */}
           {subTab === "editor" && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-strong)] bg-[#101116] p-4">
@@ -913,6 +1052,22 @@ export function DramaStudioPanel({
                           <div className="mt-3 text-[12px] text-[var(--text-muted)]">
                             分辨率：{ep.width}×{ep.height} @ {ep.fps}fps · 体积：{formatBytes(ep.size_bytes)} · 拼接镜头：{ep.shots_assembled} 镜 · 音画同步误差：{ep.sync_delta_ms}ms
                           </div>
+                          {ep.master_audio_stream_url && (
+                            <div className="mt-3 rounded-xl border border-emerald-500/25 bg-[#0e1211] p-3">
+                              <div className="mb-1.5 flex items-center justify-between text-[11.5px]">
+                                <span className="font-medium text-emerald-300">
+                                  独立三轨纯净配音母带试听（无串音 · 多角色对白 + 场景 SFX + 侧链战鼓 BGM）
+                                </span>
+                                <span className="font-mono text-[10.5px] text-[var(--text-muted)]">48kHz WAV</span>
+                              </div>
+                              <audio
+                                src={mediaAbsoluteUrl(ep.master_audio_stream_url) || undefined}
+                                controls
+                                preload="metadata"
+                                className="h-9 w-full"
+                              />
+                            </div>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-3.5">

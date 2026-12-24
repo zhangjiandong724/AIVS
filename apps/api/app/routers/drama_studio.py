@@ -75,6 +75,16 @@ class DramaGenerateKeyframesRequest(BaseModel):
     overwrite_existing: bool = False
 
 
+class DramaGenerateVoicesRequest(BaseModel):
+    shot_ids: list[str] | None = None
+    overwrite_existing: bool = True
+
+
+class DramaFullAutoRequest(BaseModel):
+    overwrite_voices: bool = True
+    allow_local_fallback: bool = True
+
+
 def _get_project_or_404(db: Session, project_id: str) -> Project:
     proj = db.get(Project, project_id)
     if not proj:
@@ -284,6 +294,68 @@ def submit_drama_video_generation(
         payload={
             "project_id": project.id,
             "shot_ids": payload.shot_ids,
+            "allow_local_fallback": payload.allow_local_fallback,
+        },
+        max_retries=0,
+    )
+    return {
+        "job_id": job.id,
+        "status": job.status,
+        "project_id": project.id,
+        "sse_url": f"/api/v1/jobs/events?job_id={job.id}",
+    }
+
+
+@router.post(
+    "/generate-voices",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="全自动多角色情绪配音工坊（Edge-TTS 神经网络声线 + 自动语速情绪 + 音量门禁质检落盘）",
+)
+def submit_drama_voices_generation(
+    project_id: str,
+    payload: DramaGenerateVoicesRequest,
+    db: Session = Depends(get_db),
+    job_engine: JobEngine = Depends(get_job_engine),
+) -> dict[str, Any]:
+    project = _get_project_or_404(db, project_id)
+    job = job_engine.enqueue(
+        job_type="drama_generate_voices",
+        project_id=project.id,
+        requires_local_gpu=False,
+        payload={
+            "project_id": project.id,
+            "shot_ids": payload.shot_ids,
+            "overwrite_existing": payload.overwrite_existing,
+        },
+        max_retries=0,
+    )
+    return {
+        "job_id": job.id,
+        "status": job.status,
+        "project_id": project.id,
+        "sse_url": f"/api/v1/jobs/events?job_id={job.id}",
+    }
+
+
+@router.post(
+    "/run-full-auto",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="一键全自动一条龙短剧制片（自动补齐首帧 + 自动双轨真视频 + 自动多角色情绪配音 + 无串音精剪成剧）",
+)
+def submit_drama_full_auto_pipeline(
+    project_id: str,
+    payload: DramaFullAutoRequest,
+    db: Session = Depends(get_db),
+    job_engine: JobEngine = Depends(get_job_engine),
+) -> dict[str, Any]:
+    project = _get_project_or_404(db, project_id)
+    job = job_engine.enqueue(
+        job_type="drama_full_auto_pipeline",
+        project_id=project.id,
+        requires_local_gpu=False,
+        payload={
+            "project_id": project.id,
+            "overwrite_voices": payload.overwrite_voices,
             "allow_local_fallback": payload.allow_local_fallback,
         },
         max_retries=0,

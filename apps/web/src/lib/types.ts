@@ -2136,6 +2136,13 @@ export interface DramaShotCardItem {
   speaker_name: string;
   dialogue: string;
   sfx_cue: string;
+  voice_emotion?: string;
+  voice_speed?: number;
+  voice_media_id?: string | null;
+  voice_stream_url?: string | null;
+  voice_duration_ms?: number;
+  voice_rms_db?: number | null;
+  voice_engine?: string;
   first_frame_prompt: string;
   negative_prompt: string;
   video_motion_prompt: string;
@@ -2171,6 +2178,8 @@ export interface DramaEpisodeRenderRecordItem {
   fallback_preview_shots?: number;
   is_true_video_drama?: boolean;
   production_tier_label?: string;
+  master_audio_media_id?: string | null;
+  master_audio_stream_url?: string | null;
   rendered_at: string;
 }
 

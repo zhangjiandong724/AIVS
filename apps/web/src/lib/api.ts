@@ -1283,6 +1283,22 @@ export const api = {
       `/api/v1/projects/${projectId}/drama/generate-videos`,
       { method: "POST", body: JSON.stringify(body || { allow_local_fallback: true }) }
     ),
+  submitDramaGenerateVoices: (
+    projectId: string,
+    body?: { shot_ids?: string[]; overwrite_existing?: boolean }
+  ) =>
+    request<{ job_id: string; status: string; project_id: string; sse_url: string }>(
+      `/api/v1/projects/${projectId}/drama/generate-voices`,
+      { method: "POST", body: JSON.stringify(body || { overwrite_existing: true }) }
+    ),
+  submitDramaFullAuto: (
+    projectId: string,
+    body?: { overwrite_voices?: boolean; allow_local_fallback?: boolean }
+  ) =>
+    request<{ job_id: string; status: string; project_id: string; sse_url: string }>(
+      `/api/v1/projects/${projectId}/drama/run-full-auto`,
+      { method: "POST", body: JSON.stringify(body || { overwrite_voices: true, allow_local_fallback: true }) }
+    ),
   submitDramaAssembleEpisode: (projectId: string) =>
     request<{ job_id: string; status: string; project_id: string; sse_url: string }>(
       `/api/v1/projects/${projectId}/drama/assemble`,

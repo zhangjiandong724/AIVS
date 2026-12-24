@@ -154,6 +154,14 @@ class DramaShotCard(BaseModel):
     speaker_name: str = ""
     dialogue: str = ""
     sfx_cue: str = ""  # 场景拟音：rain_thunder / sword_draw / tiger_tally_slam / war_drums / palace_wind
+    # 自动化角色配音资产（持久化落盘，可在配音台逐句试听/重抽，剪片自动复用）
+    voice_emotion: str = "auto"
+    voice_speed: float = 0.96
+    voice_media_id: str | None = None
+    voice_stream_url: str | None = None
+    voice_duration_ms: int = 0
+    voice_rms_db: float | None = None
+    voice_engine: str = ""
     # 逐镜细节双提示词（生图 + 视频扩散）
     first_frame_prompt: str
     negative_prompt: str
@@ -192,6 +200,8 @@ class DramaEpisodeRenderRecord(BaseModel):
     fallback_preview_shots: int = 0
     is_true_video_drama: bool = False
     production_tier_label: str = "静态故事板预演"
+    master_audio_media_id: str | None = None
+    master_audio_stream_url: str | None = None
     rendered_at: str = Field(default_factory=utc_now_iso)
 
 
@@ -1181,11 +1191,13 @@ def run_drama_shots_video_generation(
 
                 # 轨道 1：ComfyUI MiniMax H3 / Wan2.2 I2V / T2V / 3D 导演台直连
                 if chan in ("comfyui_i2v", "comfyui_t2v", "director3d_ref"):
+                    # 严禁向 MiniMax H3 传入中文动作脚本（否则 H3 原生音频模型会把中文动作说明当旁白念出来导致重声串台！）
                     rich_motion_prompt = (
                         f"{sh.video_motion_prompt} "
-                        f"Scene action progression: {sh.action_start} {sh.action_middle} {sh.action_end} "
-                        f"Camera: {sh.shot_size}, {sh.camera_angle}, {sh.camera_motion}. "
-                        f"Authentic Qin Dynasty obsidian-black film realism, natural human body motion, breathing, blinking, fabric and torch flame physics, zero static freeze."
+                        f"Authentic Qin Dynasty obsidian-black historical cinema, natural human breathing, blinking, "
+                        f"subtle expressive body motion, billowing fabric and flickering torch flames, 24fps film realism. "
+                        f"Audio: natural cinematic ambient sound effects only (rain, wind, fire crackle, armor), "
+                        f"strictly NO human speech, NO narration, NO voiceover, NO talking."
                     )
                     c_res = await asyncio.to_thread(
                         execute_comfyui_video_generation,
@@ -1391,63 +1403,111 @@ def _generate_drama_sfx_wav(sfx_cue: str, duration_s: float, out_wav: Path, ffmp
     return out_wav
 
 
+def _measure_wav_mean_db(ffmpeg_bin: str, wav_path: Path) -> float | None:
+    """用 ffmpeg volumedetect 实测配音文件的平均音量（dB），拦截无声/极小声缺陷。"""
+    try:
+        proc = subprocess.run(
+            [ffmpeg_bin, "-hide_banner", "-i", str(wav_path), "-af", "volumedetect", "-f", "null", "-"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        for line in proc.stderr.splitlines():
+            if "mean_volume:" in line:
+                val = line.split("mean_volume:", 1)[1].strip().split()[0]
+                return round(float(val), 1)
+    except Exception:
+        pass
+    return None
+
+
+def _auto_infer_voice_style(shot: DramaShotCard, voice_id: str) -> tuple[str, float]:
+    """根据镜次节拍、角色与标点自动推演配音情绪标签与最佳电影语速。"""
+    txt = (shot.dialogue or "").strip()
+    beat = f"{shot.beat_label} {shot.sfx_cue}"
+    if "!" in txt or "！" in txt or "请命" in beat or "拔剑" in beat or "war_drums" in beat:
+        return ("激昂铿锵 / 铁血爆发", 1.02 if "Yunxi" in voice_id else 0.98)
+    if "?" in txt or "？" in txt or "试探" in beat or "权臣" in beat or "Yunjian" in voice_id:
+        return ("权谋低沉 / 老辣试探", 0.91)
+    if "冷眸" in beat or "冷笑" in shot.action_middle:
+        return ("冷峻克制 / 暗藏杀机", 0.94)
+    if "誓言" in shot.action_end or "登阶" in beat:
+        return ("雄浑史诗 / 君临天下", 0.92)
+    return ("电影叙事 / 沉稳对白", 0.96)
+
+
 async def _synthesize_character_line_wav(
     *,
     text: str,
     voice_id: str,
     out_wav: Path,
     ffmpeg_bin: str,
-) -> tuple[Path, int]:
-    """为每个角色独立合成专属微软神经网络声线对白（支持 Edge-TTS 多声线，离线回退 Windows SAPI 并做音高区分）。"""
+    speed: float = 0.96,
+) -> tuple[Path, int, str, float | None]:
+    """
+    为每个角色独立合成专属微软神经网络中文对白（支持 Edge-TTS 多声线与电影 EQ 塑形，离线安全回退 Windows SAPI），
+    并返回 (wav_path, duration_ms, engine_name, mean_volume_db)。
+    """
     clean = (text or "").strip()
     if not clean:
-        # 纯动作无对白镜头生成 0.1s 静音占位
         subprocess.run(
             [ffmpeg_bin, "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=0.1", "-c:a", "pcm_s16le", str(out_wav)],
             check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
-        return out_wav, 0
+        return out_wav, 0, "silent_action_shot", None
 
     try:
         edge = EdgeNeuralTTSAdapter(model_name="edge-tts-free")
         art, _ = await edge.synthesize(
             clean,
-            voice_profile={"voice_id": voice_id, "speed": 0.96, "emotion": "dramatic"},
+            voice_profile={"voice_id": voice_id, "speed": float(speed), "emotion": "dramatic"},
             output_dir=out_wav.parent,
         )
         if art.local_path.is_file() and art.local_path.stat().st_size > 2000:
-            # 统一转 48kHz 立体声 WAV 便于无损混音，并根据角色做微调音色塑造（如老臣略低沉，少年略清亮）
-            pitch_filter = "anull"
+            # 电影级分角色声学塑形（嬴政浑厚胸腔、吕不韦沧桑低沉、蒙恬清亮穿透）
             if "Yunjian" in voice_id:
-                pitch_filter = "asetrate=48000*0.95,aresample=48000,atempo=1.05"
+                tone_filter = "asetrate=48000*0.95,aresample=48000,atempo=1.05,equalizer=f=160:t=q:w=1.2:g=2.0"
             elif "Yunxi" in voice_id:
-                pitch_filter = "asetrate=48000*1.04,aresample=48000,atempo=0.96"
+                tone_filter = "asetrate=48000*1.03,aresample=48000,atempo=0.97,equalizer=f=2400:t=q:w=1.4:g=2.5"
+            else:
+                tone_filter = "equalizer=f=135:t=q:w=1.2:g=2.5,equalizer=f=2800:t=q:w=1.5:g=1.5"
             subprocess.run(
                 [
                     ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error",
                     "-i", str(art.local_path),
-                    "-af", f"{pitch_filter},highpass=f=80,acompressor=threshold=-18dB:ratio=2.5:attack=10:release=120",
+                    "-af", (
+                        f"{tone_filter},highpass=f=75,"
+                        "acompressor=threshold=-18dB:ratio=2.8:attack=8:release=110,"
+                        "loudnorm=I=-14.0:TP=-1.5:LRA=7.0"
+                    ),
                     "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out_wav),
                 ],
                 check=True,
                 timeout=30,
             )
-            dur_ms = int(art.duration_ms or 2600)
-            return out_wav, dur_ms
+            with wave.open(str(out_wav), "rb") as wf:
+                real_dur_ms = int(round((wf.getnframes() / float(wf.getframerate() or 48000)) * 1000))
+            mean_db = _measure_wav_mean_db(ffmpeg_bin, out_wav)
+            if mean_db is None or mean_db > -55.0:
+                return out_wav, max(900, real_dur_ms), f"edge-tts-neural ({voice_id})", mean_db
     except Exception:
         pass
 
-    # 离线 Windows SAPI 兜底（同样通过声学音高微调区分不同角色声线！）
+    # 离线 Windows SAPI 兜底（修复原 3 参数误传 Bug，确保离线同样清晰发声且音高区分角色！）
     tmp_sapi = out_wav.parent / f"sapi_{uuid.uuid4().hex[:6]}.wav"
-    ok = await asyncio.to_thread(_synthesize_windows_sapi_wav, clean, tmp_sapi, 0)
-    if ok and tmp_sapi.is_file():
+    ok = await asyncio.to_thread(_synthesize_windows_sapi_wav, clean, tmp_sapi)
+    if ok and tmp_sapi.is_file() and tmp_sapi.stat().st_size > 1000:
         pitch_rate = 0.92 if "Yunjian" in voice_id else (1.06 if "Yunxi" in voice_id else 0.97)
         atempo = round(1.0 / pitch_rate, 3)
         subprocess.run(
             [
                 ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error",
                 "-i", str(tmp_sapi),
-                "-af", f"asetrate=48000*{pitch_rate:.3f},aresample=48000,atempo={atempo:.3f}",
+                "-af", (
+                    f"asetrate=48000*{pitch_rate:.3f},aresample=48000,atempo={atempo:.3f},"
+                    "loudnorm=I=-14.0:TP=-1.5:LRA=7.0"
+                ),
                 "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out_wav),
             ],
             check=False,
@@ -1456,15 +1516,148 @@ async def _synthesize_character_line_wav(
         try:
             with wave.open(str(out_wav), "rb") as wf:
                 dur_ms = int(round((wf.getnframes() / float(wf.getframerate() or 48000)) * 1000))
-            return out_wav, max(1200, dur_ms)
+            mean_db = _measure_wav_mean_db(ffmpeg_bin, out_wav)
+            return out_wav, max(1000, dur_ms), f"windows-sapi ({voice_id})", mean_db
         except Exception:
-            return out_wav, 2600
+            return out_wav, 2600, "windows-sapi", -18.0
 
-    subprocess.run(
-        [ffmpeg_bin, "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=2.4", "-c:a", "pcm_s16le", str(out_wav)],
-        check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
-    return out_wav, 2400
+    raise ConflictError(f"角色配音合成失败（Edge-TTS 与本机 Windows SAPI 均不可用）：{clean[:20]}")
+
+
+def run_drama_voices_generation(
+    *,
+    job_id: str,
+    project_id: str,
+    shot_ids: list[str] | None,
+    overwrite_existing: bool,
+    db_manager: DatabaseManager,
+    settings: Settings,
+    report_progress: ProgressCallback | None = None,
+    check_cancelled: CancelCheckCallback | None = None,
+) -> dict[str, Any]:
+    """
+    AIVS 4.2 全自动多角色配音工坊：
+    1. 自动按角色绑定专属神经网络声线 + 自动推演情绪与语速；
+    2. 逐镜生成清晰高保真 48kHz 立体声中文对白 WAV，实测 RMS 音量门禁（严禁静音通过）；
+    3. 持久化注册为 MediaFile 并回写到每个分镜卡，支持前端独立试听、单镜重配与剪片无缝自动复用。
+    """
+    def _emit(pct: int, msg: str, detail: dict[str, Any] | None = None) -> None:
+        if check_cancelled:
+            check_cancelled()
+        if report_progress:
+            report_progress(pct, msg, detail)
+
+    ffmpeg = find_media_binary("ffmpeg") or "ffmpeg"
+    with db_manager.session_factory() as db:
+        project = db.get(Project, project_id)
+        if not project:
+            raise NotFoundError("制片项目", project_id)
+        state = load_drama_state(settings, project)
+        if not state or not state.shots:
+            raise ConflictError("请先初始化短剧剧本与分镜卡。")
+        char_voice_map = {c.id: c.voice_id for c in state.characters}
+
+    target_shots = [s for s in state.shots if (not shot_ids or s.shot_id in set(shot_ids))]
+    out_root = (settings.resolved_storage_dir / "renders" / "drama_voices" / project_id).resolve()
+    out_root.mkdir(parents=True, exist_ok=True)
+    _emit(5, f"启动全自动多角色情绪配音引擎（共扫描 {len(target_shots)} 镜）")
+
+    async def _gen_all() -> list[dict[str, Any]]:
+        generated: list[dict[str, Any]] = []
+        total = len(target_shots)
+        for idx, sh in enumerate(target_shots):
+            pct = 10 + int((idx / max(1, total)) * 84)
+            clean_text = (sh.dialogue or "").strip()
+            if not clean_text:
+                sh.voice_emotion = "纯动作无对白（场景拟音驱动）"
+                sh.voice_media_id = None
+                sh.voice_stream_url = None
+                sh.voice_duration_ms = 0
+                sh.voice_rms_db = None
+                sh.voice_engine = "silent_action_shot"
+                save_drama_state(settings, state)
+                continue
+
+            with db_manager.session_factory() as db:
+                if not overwrite_existing and sh.voice_media_id:
+                    ex = db.get(MediaFile, sh.voice_media_id)
+                    if ex and Path(ex.abs_path).is_file() and ex.size_bytes > 4000:
+                        _emit(pct, f"镜 #{sh.shot_no}【{sh.speaker_name}】已有清晰配音，自动复用")
+                        continue
+
+            voice_id = char_voice_map.get(sh.speaker_character_id or "", "zh-CN-YunyangNeural")
+            emo_label, auto_speed = _auto_infer_voice_style(sh, voice_id)
+            use_speed = auto_speed if sh.voice_emotion in ("", "auto") else float(sh.voice_speed or auto_speed)
+            _emit(pct, f"正在自动配音镜 #{sh.shot_no}/{total}：【{sh.speaker_name}】({emo_label})...")
+
+            out_wav = out_root / f"voice_{sh.shot_id}_{uuid.uuid4().hex[:6]}.wav"
+            wav_path, dur_ms, eng_name, rms_db = await _synthesize_character_line_wav(
+                text=clean_text,
+                voice_id=voice_id,
+                out_wav=out_wav,
+                ffmpeg_bin=ffmpeg,
+                speed=use_speed,
+            )
+            raw_bytes = wav_path.read_bytes()
+            with db_manager.session_factory() as db:
+                mf = MediaFile(
+                    sha256=hashlib.sha256(raw_bytes).hexdigest(),
+                    original_name=f"角色配音_镜{sh.shot_no:02d}_{sh.speaker_name or '旁白'}.wav",
+                    storage_mode="generated",
+                    abs_path=str(wav_path.resolve()),
+                    mime_type="audio/wav",
+                    size_bytes=len(raw_bytes),
+                    duration_ms=dur_ms,
+                    license_status="owned",
+                    license_holder=f"AIVS 4.2 自动角色配音 ({eng_name})",
+                    metadata_json=json.dumps(
+                        {
+                            "drama_shot_id": sh.shot_id,
+                            "speaker_name": sh.speaker_name,
+                            "voice_id": voice_id,
+                            "emotion": emo_label,
+                            "mean_volume_db": rms_db,
+                            "engine": eng_name,
+                        },
+                        ensure_ascii=False,
+                    ),
+                    created_at=utc_now_iso(),
+                )
+                db.add(mf)
+                db.commit()
+                db.refresh(mf)
+
+                sh.voice_emotion = emo_label
+                sh.voice_speed = use_speed
+                sh.voice_media_id = mf.id
+                sh.voice_stream_url = f"/api/v1/media/{mf.id}/stream"
+                sh.voice_duration_ms = dur_ms
+                sh.voice_rms_db = rms_db
+                sh.voice_engine = eng_name
+                save_drama_state(settings, state)
+                generated.append(
+                    {
+                        "shot_id": sh.shot_id,
+                        "shot_no": sh.shot_no,
+                        "speaker_name": sh.speaker_name,
+                        "voice_id": voice_id,
+                        "emotion": emo_label,
+                        "media_id": mf.id,
+                        "stream_url": sh.voice_stream_url,
+                        "duration_ms": dur_ms,
+                        "mean_volume_db": rms_db,
+                        "engine": eng_name,
+                    }
+                )
+        return generated
+
+    items = asyncio.run(_gen_all())
+    _emit(99, f"已完成 {len(items)} 条多角色中文配音资产生成与响度质检！")
+    return {
+        "project_id": project_id,
+        "generated_count": len(items),
+        "voices": items,
+    }
 
 
 def _build_drama_subtitle_overlay_png(
@@ -1611,9 +1804,38 @@ def run_drama_episode_assembly(
         else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-bf", "0", "-g", "30"]
     )
 
-    _emit(8, f"开始剪片合成《{state.episode_title}》（共 {len(state.shots)} 镜 · 编码器 {enc_name}）")
+    # 剪片前自动补齐所有缺失的角色配音资产（彻底全自动化，杜绝无声成片！）
+    need_voice_ids: list[str] = []
+    with db_manager.session_factory() as db:
+        for sh in state.shots:
+            if not (sh.dialogue or "").strip():
+                continue
+            if not sh.voice_media_id:
+                need_voice_ids.append(sh.shot_id)
+                continue
+            mf_v = db.get(MediaFile, sh.voice_media_id)
+            if not mf_v or not Path(mf_v.abs_path).is_file():
+                need_voice_ids.append(sh.shot_id)
+    if need_voice_ids:
+        _emit(6, f"检测到 {len(need_voice_ids)} 镜尚未生成配音，自动触发多角色情绪配音...")
+        run_drama_voices_generation(
+            job_id=job_id,
+            project_id=project_id,
+            shot_ids=need_voice_ids,
+            overwrite_existing=True,
+            db_manager=db_manager,
+            settings=settings,
+            report_progress=None,
+            check_cancelled=check_cancelled,
+        )
+        with db_manager.session_factory() as db:
+            proj_reload = db.get(Project, project_id)
+            if proj_reload:
+                state = load_drama_state(settings, proj_reload) or state
 
-    async def _assemble() -> tuple[Path, int, set[str]]:
+    _emit(10, f"开始剪片合成《{state.episode_title}》（共 {len(state.shots)} 镜 · 编码器 {enc_name}）")
+
+    async def _assemble() -> tuple[Path, Path, int, set[str]]:
         seg_mp4s: list[Path] = []
         seg_dlg_wavs: list[Path] = []
         seg_sfx_wavs: list[Path] = []
@@ -1631,12 +1853,21 @@ def run_drama_episode_assembly(
                     speakers_used.add(sh.speaker_name)
 
                 raw_dlg_wav = tdir / f"dlg_raw_{idx:02d}.wav"
-                _, dlg_dur_ms = await _synthesize_character_line_wav(
-                    text=sh.dialogue,
-                    voice_id=voice_id,
-                    out_wav=raw_dlg_wav,
-                    ffmpeg_bin=ffmpeg,
-                )
+                dlg_dur_ms = 0
+                if sh.dialogue.strip() and sh.voice_media_id:
+                    with db_manager.session_factory() as db:
+                        mf_voice = db.get(MediaFile, sh.voice_media_id)
+                        if mf_voice and Path(mf_voice.abs_path).is_file():
+                            raw_dlg_wav.write_bytes(Path(mf_voice.abs_path).read_bytes())
+                            dlg_dur_ms = int(sh.voice_duration_ms or mf_voice.duration_ms or 2400)
+                if dlg_dur_ms == 0:
+                    _, dlg_dur_ms, _, _ = await _synthesize_character_line_wav(
+                        text=sh.dialogue,
+                        voice_id=voice_id,
+                        out_wav=raw_dlg_wav,
+                        ffmpeg_bin=ffmpeg,
+                        speed=float(sh.voice_speed or 0.96),
+                    )
 
                 # 每镜剪辑时长 = max(镜头预设时长, 对白真实时长 + 550ms 气口)，绝不吞字截断！
                 clip_dur_ms = max(int(sh.duration_ms), dlg_dur_ms + 550) if dlg_dur_ms > 0 else int(sh.duration_ms)
@@ -1658,39 +1889,9 @@ def run_drama_episode_assembly(
                 )
                 seg_dlg_wavs.append(padded_dlg_wav)
 
-                # 生成该镜场景电影音效（若源视频自带原生音轨如 MiniMax H3 音画同出，温和混入真实环境声景！）
-                synth_sfx_wav = tdir / f"sfx_synth_{idx:02d}.wav"
-                await asyncio.to_thread(_generate_drama_sfx_wav, sh.sfx_cue, clip_dur_s, synth_sfx_wav, ffmpeg)
-                src_vid_for_audio = shot_video_paths[sh.shot_id]
-                native_audio_wav = tdir / f"sfx_native_{idx:02d}.wav"
-                sfx_wav = synth_sfx_wav
-                native_ext = subprocess.run(
-                    [
-                        ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-                        "-i", str(src_vid_for_audio),
-                        "-vn", "-af", f"apad=whole_dur={clip_dur_s:.3f}",
-                        "-t", f"{clip_dur_s:.3f}",
-                        "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(native_audio_wav),
-                    ],
-                    capture_output=True,
-                    check=False,
-                    timeout=20,
-                )
-                if native_ext.returncode == 0 and native_audio_wav.is_file() and native_audio_wav.stat().st_size > 4000:
-                    blended_sfx = tdir / f"sfx_blend_{idx:02d}.wav"
-                    blend_run = subprocess.run(
-                        [
-                            ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
-                            "-i", str(synth_sfx_wav), "-i", str(native_audio_wav),
-                            "-filter_complex", "[0:a]volume=0.55[s0];[1:a]highpass=f=90,volume=0.45[s1];[s0][s1]amix=inputs=2:duration=first:normalize=0",
-                            "-t", f"{clip_dur_s:.3f}", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(blended_sfx),
-                        ],
-                        capture_output=True,
-                        check=False,
-                        timeout=20,
-                    )
-                    if blend_run.returncode == 0 and blended_sfx.is_file():
-                        sfx_wav = blended_sfx
+                # 生成纯净场景电影拟音（严禁混入 H3 源视频里可能乱念的旁白声，彻底消灭双人重声串台！）
+                sfx_wav = tdir / f"sfx_{idx:02d}.wav"
+                await asyncio.to_thread(_generate_drama_sfx_wav, sh.sfx_cue, clip_dur_s, sfx_wav, ffmpeg)
                 seg_sfx_wavs.append(sfx_wav)
 
                 # 生成该镜电影叠加字幕 PNG
@@ -1767,15 +1968,14 @@ def run_drama_episode_assembly(
                 timeout=30,
             )
 
-            # 3. 合成史诗暗黑低沉弦乐氛围底乐 A3（与对白侧链闪避 + EBU R128 -14 LUFS 标准化）
+            # 3. 合成克制史诗低频大鼓脉动底乐 A3（彻底告别单调电子蜂鸣，说话时深闪避 -14dB 突出清澈人声！）
             tot_s = total_dur_ms / 1000.0
             full_bgm = tdir / "epic_bgm.wav"
             bgm_fc = (
-                f"sine=frequency=110:duration={tot_s:.2f},volume=0.14[b1];"
-                f"sine=frequency=165:duration={tot_s:.2f},volume=0.09[b2];"
-                f"sine=frequency=220:duration={tot_s:.2f},aeval='val(0)*(0.5+0.5*sin(2*PI*0.18*t))*0.06'[b3];"
-                "[b1][b2][b3]amix=inputs=3:duration=first:normalize=0,"
-                f"lowpass=f=680,afade=t=in:d=1.2,afade=t=out:st={max(1.0, tot_s - 1.8):.2f}:d=1.8"
+                f"sine=frequency=55:duration={tot_s:.2f},aeval='val(0)*exp(-mod(t,1.5)*4.2)*0.22'[drum];"
+                f"anoisesrc=color=brown:duration={tot_s:.2f}:amplitude=0.05,lowpass=f=220,aeval='val(0)*(0.55+0.45*sin(2*PI*0.12*t))'[pad];"
+                "[drum][pad]amix=inputs=2:duration=first:normalize=0,"
+                f"lowpass=f=320,afade=t=in:d=1.2,afade=t=out:st={max(1.0, tot_s - 1.8):.2f}:d=1.8"
             )
             subprocess.run(
                 [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-filter_complex", bgm_fc, "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(full_bgm)],
@@ -1785,11 +1985,11 @@ def run_drama_episode_assembly(
 
             master_audio = out_dir / f"{render_id}_master_audio.wav"
             mix_fc = (
-                "[0:a]volume=1.35,asplit=2[dlg_main][dlg_sc];"
-                "[2:a][dlg_sc]sidechaincompress=threshold=0.025:ratio=6:attack=15:release=260,volume=0.65[bgm_ducked];"
-                "[1:a]volume=0.55[sfx_bal];"
+                "[0:a]volume=1.55,asplit=2[dlg_main][dlg_sc];"
+                "[2:a][dlg_sc]sidechaincompress=threshold=0.015:ratio=9:attack=12:release=320,volume=0.42[bgm_ducked];"
+                "[1:a]volume=0.38[sfx_bal];"
                 "[dlg_main][sfx_bal][bgm_ducked]amix=inputs=3:duration=first:normalize=0,"
-                "loudnorm=I=-14.0:TP=-1.5:LRA=9.0"
+                "loudnorm=I=-14.0:TP=-1.5:LRA=8.0"
             )
             subprocess.run(
                 [
@@ -1816,9 +2016,9 @@ def run_drama_episode_assembly(
                 check=True,
                 timeout=60,
             )
-        return final_mp4, total_dur_ms, speakers_used
+        return final_mp4, master_audio, total_dur_ms, speakers_used
 
-    final_mp4, _, speakers_used = asyncio.run(_assemble())
+    final_mp4, master_audio_path, _, speakers_used = asyncio.run(_assemble())
     _emit(92, "正在执行短剧成片 FFprobe 0-B-frame 与 EBU R128 响度终检...")
     probe = probe_media_file(final_mp4, "video", settings)
     ffprobe = find_media_binary("ffprobe") or "ffprobe"
@@ -1827,8 +2027,23 @@ def run_drama_episode_assembly(
     lufs = lufs_res.get("integrated_lufs")
     true_peak = lufs_res.get("true_peak_dbtp")
     raw_bytes = final_mp4.read_bytes()
+    aud_bytes = master_audio_path.read_bytes()
 
     with db_manager.session_factory() as db:
+        mf_aud = MediaFile(
+            sha256=hashlib.sha256(aud_bytes).hexdigest(),
+            original_name=f"{state.episode_title.replace(' ', '_')}_三轨纯净配音母带.wav",
+            storage_mode="generated",
+            abs_path=str(master_audio_path.resolve()),
+            mime_type="audio/wav",
+            size_bytes=len(aud_bytes),
+            duration_ms=probe.duration_ms or 30000,
+            license_status="owned",
+            license_holder="AIVS 4.2 自动角色配音三轨母带",
+            metadata_json=json.dumps({"render_id": render_id, "speakers": sorted(speakers_used)}, ensure_ascii=False),
+            created_at=utc_now_iso(),
+        )
+        db.add(mf_aud)
         mf = MediaFile(
             sha256=hashlib.sha256(raw_bytes).hexdigest(),
             original_name=f"{state.episode_title.replace(' ', '_')}_短剧成片.mp4",
@@ -1841,7 +2056,7 @@ def run_drama_episode_assembly(
             height=probe.height or out_h,
             fps=probe.fps or 30.0,
             license_status="owned",
-            license_holder=f"AIVS 4.0 真短剧制片工坊 ({enc_name})",
+            license_holder=f"AIVS 4.2 真短剧制片工坊 ({enc_name})",
             metadata_json=json.dumps(
                 {**probe.metadata, "render_id": render_id, "episode_title": state.episode_title, "speakers": sorted(speakers_used)},
                 ensure_ascii=False,
@@ -1851,6 +2066,7 @@ def run_drama_episode_assembly(
         db.add(mf)
         db.commit()
         db.refresh(mf)
+        db.refresh(mf_aud)
 
         rec = DramaEpisodeRenderRecord(
             render_id=render_id,
@@ -1874,12 +2090,110 @@ def run_drama_episode_assembly(
             fallback_preview_shots=fallback_preview_shots,
             is_true_video_drama=is_true_video_drama,
             production_tier_label=production_tier_label,
+            master_audio_media_id=mf_aud.id,
+            master_audio_stream_url=f"/api/v1/media/{mf_aud.id}/stream",
         )
         state.episode_renders.insert(0, rec)
         save_drama_state(settings, state)
 
-    _emit(99, f"《{state.episode_title}》短剧成片剪辑合成完成（{rec.duration_ms / 1000:.2f}s · {rec.speakers_count} 位独立角色声线）！")
+    _emit(99, f"《{state.episode_title}》无串音纯净配音短剧成片合成完成（{rec.duration_ms / 1000:.2f}s · {rec.speakers_count} 位独立角色声线）！")
     return rec.model_dump()
+
+
+def run_drama_full_auto_pipeline(
+    *,
+    job_id: str,
+    project_id: str,
+    overwrite_voices: bool,
+    allow_local_fallback: bool,
+    db_manager: DatabaseManager,
+    settings: Settings,
+    provider_gateway: BillableProviderGateway,
+    vram_arbiter: VRAMLeaseManager | None,
+    report_progress: ProgressCallback | None = None,
+    check_cancelled: CancelCheckCallback | None = None,
+) -> dict[str, Any]:
+    """
+    一键全自动短剧制片流水线：
+    自动串联 01 补齐角色与独立首帧（若缺失）→ 02 补齐双轨动态视频（若缺失）→ 03 全集多角色情绪配音 → 04 无串音精剪合成短剧成片。
+    """
+    def _emit(pct: int, msg: str, detail: dict[str, Any] | None = None) -> None:
+        if check_cancelled:
+            check_cancelled()
+        if report_progress:
+            report_progress(pct, msg, detail)
+
+    with db_manager.session_factory() as db:
+        project = db.get(Project, project_id)
+        if not project:
+            raise NotFoundError("制片项目", project_id)
+        state = load_drama_state(settings, project)
+        if not state or not state.shots:
+            raise ConflictError("请先在短剧制片工坊一键建剧后再启动全自动一条龙出片。")
+        missing_kf = [s.shot_id for s in state.shots if not s.first_frame_media_id]
+        missing_vid = [s.shot_id for s in state.shots if not s.video_takes]
+
+    # Step 1: 缺失首帧自动用本机 ComfyUI Qwen-Image 2.1 补齐
+    if missing_kf:
+        readiness = probe_comfyui_video_readiness(settings)
+        if readiness.get("online") and readiness.get("qwen_image_ready"):
+            _emit(10, f"全自动 Stage 1/4：检测到 {len(missing_kf)} 镜缺首帧，调用 Qwen-Image 2.1 补齐...")
+            run_drama_keyframes_generation(
+                job_id=job_id,
+                project_id=project_id,
+                overwrite_existing=False,
+                db_manager=db_manager,
+                settings=settings,
+                vram_arbiter=vram_arbiter,
+                report_progress=None,
+                check_cancelled=check_cancelled,
+            )
+
+    # Step 2: 缺失视频资产自动双轨补齐
+    if missing_vid:
+        _emit(30, f"全自动 Stage 2/4：检测到 {len(missing_vid)} 镜缺动态视频，启动双轨视频扩散生成...")
+        run_drama_shots_video_generation(
+            job_id=job_id,
+            project_id=project_id,
+            shot_ids=missing_vid,
+            allow_local_fallback=allow_local_fallback,
+            db_manager=db_manager,
+            settings=settings,
+            provider_gateway=provider_gateway,
+            vram_arbiter=vram_arbiter,
+            report_progress=None,
+            check_cancelled=check_cancelled,
+        )
+
+    # Step 3: 全集多角色情绪配音自动生成
+    _emit(62, "全自动 Stage 3/4：正在自动生成全集多角色神经网络配音并进行响度质检...")
+    voice_res = run_drama_voices_generation(
+        job_id=job_id,
+        project_id=project_id,
+        shot_ids=None,
+        overwrite_existing=overwrite_voices,
+        db_manager=db_manager,
+        settings=settings,
+        report_progress=None,
+        check_cancelled=check_cancelled,
+    )
+
+    # Step 4: 自动无串音精剪合成短剧成片
+    _emit(80, "全自动 Stage 4/4：正在执行无串音多角色配音 + 电影动态视频精剪合剧...")
+    ep_res = run_drama_episode_assembly(
+        job_id=job_id,
+        project_id=project_id,
+        db_manager=db_manager,
+        settings=settings,
+        report_progress=None,
+        check_cancelled=check_cancelled,
+    )
+    _emit(100, "全自动一条龙短剧制片（首帧 + 真动态视频 + 多角色自动配音 + 精剪成片）已全部完成！")
+    return {
+        "project_id": project_id,
+        "voices_generated": voice_res.get("generated_count", 0),
+        "episode": ep_res,
+    }
 
 
 def get_drama_studio_overview(

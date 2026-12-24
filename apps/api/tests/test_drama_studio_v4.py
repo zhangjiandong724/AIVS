@@ -182,6 +182,25 @@ def test_drama_studio_v4_full_pipeline_characters_shots_videos_and_assembly(
     assert gv_res is not None and gv_res["status"] == "succeeded", f"视频资产生成失败：{gv_res}"
     assert gv_res["result"]["generated_count"] == 8
 
+    # 5b. 全自动多角色情绪配音台：批量生成 7 条带台词分镜的持久化配音 WAV 并做响度门禁校验
+    vg = client.post(f"/api/v1/projects/{pid}/drama/generate-voices", json={"overwrite_existing": True})
+    assert vg.status_code == 202
+    vg_jid = vg.json()["job_id"]
+    vg_res = None
+    for _ in range(160):
+        jr = client.get(f"/api/v1/jobs/{vg_jid}").json()
+        if jr["status"] in ("succeeded", "failed", "cancelled"):
+            vg_res = jr
+            break
+        time.sleep(0.25)
+    assert vg_res is not None and vg_res["status"] == "succeeded", f"自动角色配音失败：{vg_res}"
+    assert vg_res["result"]["generated_count"] == 7
+    for v_item in vg_res["result"]["voices"]:
+        assert v_item["duration_ms"] >= 800
+        assert v_item["mean_volume_db"] is None or v_item["mean_volume_db"] > -45.0
+        v_stream = client.get(v_item["stream_url"])
+        assert v_stream.status_code in (200, 206)
+
     # 6. 视频资产剪片合成多角色短剧成片 MP4
     asm = client.post(f"/api/v1/projects/{pid}/drama/assemble")
     assert asm.status_code == 202
@@ -198,6 +217,8 @@ def test_drama_studio_v4_full_pipeline_characters_shots_videos_and_assembly(
     assert ep["shots_assembled"] == 8
     assert ep["speakers_count"] == 3  # 嬴政 + 吕不韦 + 蒙恬 3 位独立角色对白
     assert ep["has_b_frames"] == 0
+    assert ep["master_audio_stream_url"]
+    assert client.get(ep["master_audio_stream_url"]).status_code in (200, 206)
     # 红队防造假核验：在未连接真扩散视频引擎时，绝不允许冒充「真 AI 动态短剧」
     assert ep["is_true_video_drama"] is False
     assert ep["real_ai_video_shots"] == 0
