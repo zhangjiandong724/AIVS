@@ -463,12 +463,27 @@ export function StudioShell() {
                     AIVS
                   </span>
                   <span className="hidden text-[12px] font-medium tracking-[0.16em] text-[var(--text-muted)] sm:inline">
-                    STUDIO 2.0
+                    STUDIO 3.0
                   </span>
                 </button>
 
                 {/* 快捷直达胶囊（类似参考站顶栏热门推荐微入口） */}
                 <div className="hidden items-center gap-1 border-l border-white/10 pl-3 lg:flex">
+                  <button
+                    type="button"
+                    data-testid="topbar-hybrid-v3-btn"
+                    onClick={() => {
+                      if (projects.length > 0) {
+                        enterProjectWorkbench(projects[0].id, "step3");
+                      } else {
+                        setNewProjectBp("product_ad");
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-1 text-[12px] font-medium text-emerald-300 transition-colors hover:bg-emerald-500/20"
+                  >
+                    <Sparkles className="h-3 w-3 text-emerald-400" />
+                    3.0 创意混剪
+                  </button>
                   <button
                     type="button"
                     onClick={() => openModalityStudio("video")}
@@ -855,7 +870,7 @@ export function StudioShell() {
         open={keyVaultDrawerOpen}
         initialOverview={vaultOverview}
         onClose={() => setKeyVaultDrawerOpen(false)}
-        onVaultUpdated={(ov) => setVaultOverview(ov)}
+        onVaultUpdated={setVaultOverview}
         onRefreshAll={refreshAll}
         onOpenModelsHub={() => {
           setActiveProjectId(null);

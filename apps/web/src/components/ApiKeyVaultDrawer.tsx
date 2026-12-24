@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   CheckCircle2,
@@ -101,6 +101,13 @@ export function ApiKeyVaultDrawer({
   const [showModelOverrides, setShowModelOverrides] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  const onVaultUpdatedRef = useRef(onVaultUpdated);
+  const onNotifyRef = useRef(onNotify);
+  useEffect(() => {
+    onVaultUpdatedRef.current = onVaultUpdated;
+    onNotifyRef.current = onNotify;
+  }, [onVaultUpdated, onNotify]);
+
   useEffect(() => {
     if (initialOverview) setOverview(initialOverview);
   }, [initialOverview]);
@@ -110,13 +117,13 @@ export function ApiKeyVaultDrawer({
     try {
       const data = await api.getApiKeyVault();
       setOverview(data);
-      onVaultUpdated(data);
+      onVaultUpdatedRef.current(data);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "读取 API Key 档案库失败", "error");
+      onNotifyRef.current(err instanceof Error ? err.message : "读取 API Key 档案库失败", "error");
     } finally {
       setLoading(false);
     }
-  }, [onNotify, onVaultUpdated]);
+  }, []);
 
   useEffect(() => {
     if (open) {

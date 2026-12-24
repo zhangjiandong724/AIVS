@@ -1834,3 +1834,101 @@ export interface ApiKeyVaultOverview {
   total_profiles: number;
   vault_file: string;
 }
+
+// AIVS 3.0：多模态创意理解与四源混剪引擎
+export type ShotSourceMode =
+  | "real_video_clip"
+  | "i2v_from_photo"
+  | "ai_creative_t2v"
+  | "photo_cinema_motion";
+
+export type HybridMixStyle = "balanced_hybrid" | "real_footage_first" | "ai_cinema_heavy";
+
+export interface VideoHighlightSegmentItem {
+  start_ms: number;
+  end_ms: number;
+  reason: string;
+  energy_score: number;
+}
+
+export interface HybridIndexedMediaItem {
+  media_id: string;
+  original_name: string;
+  media_kind: "image" | "video";
+  scene_summary: string;
+  subjects: string[];
+  shot_size: string;
+  emotional_tone: string;
+  hero_score: number;
+  recommended_role: string;
+  suggested_camera_motion: string;
+  duration_ms: number | null;
+  width: number | null;
+  height: number | null;
+  highlight_segments: VideoHighlightSegmentItem[];
+  engine_mode: "cloud_vision" | "local_pixel_analyzer" | "unindexed";
+  provider?: string;
+  model_name?: string;
+  stream_url?: string;
+  thumbnail_url?: string;
+}
+
+export interface HybridShotItem {
+  shot_id: string;
+  order_index: number;
+  beat_label: string;
+  start_ms: number;
+  duration_ms: number;
+  shot_size: string;
+  camera_motion: string;
+  visual_desc: string;
+  narration_text: string;
+  source_mode: ShotSourceMode;
+  source_mode_label: string;
+  source_mode_badge: string;
+  source_media_id: string | null;
+  source_media_name: string | null;
+  source_media_kind: "image" | "video" | null;
+  source_media_stream_url: string | null;
+  trim_in_ms: number | null;
+  trim_out_ms: number | null;
+  creative_rationale: string;
+  ai_generation_prompt: string;
+  selected_take_id: string | null;
+  selected_take_stream_url: string | null;
+  selected_take_provider: string | null;
+  selected_take_model: string | null;
+  selected_take_cost_cny: number;
+}
+
+export interface HybridCostSummary {
+  counts_by_source: Record<ShotSourceMode, number>;
+  estimated_cloud_cost_cny: number;
+  zero_cost_shots: number;
+  ai_generated_shots: number;
+}
+
+export interface HybridStudioOverview {
+  project_id: string;
+  project_title: string;
+  aspect_ratio: string;
+  target_duration_ms: number;
+  animatic_locked: boolean;
+  plan_version_id: string | null;
+  version_no: number;
+  concept_title: string;
+  creative_hook: string;
+  narrative_structure: string;
+  visual_style_guide: string;
+  engine_readiness: {
+    llm: { provider: string; model: string; live: boolean };
+    vision: { provider: string; model: string; live: boolean };
+    image: { provider: string; model: string; live: boolean };
+    video: { provider: string; model: string; live: boolean };
+  };
+  media_pool: HybridIndexedMediaItem[];
+  unindexed_media_count: number;
+  source_modes: Array<{ id: ShotSourceMode; label: string; badge: string; cost_hint: string }>;
+  cost_summary: HybridCostSummary;
+  shots: HybridShotItem[];
+}

@@ -9,6 +9,7 @@ from sqlalchemy import select
 from app.core.animatic_renderer import run_animatic_render_pipeline
 from app.core.comfyui_workflows import run_comfyui_studio_render
 from app.core.compliance import _collect_project_media_ids, evaluate_compliance_gate
+from app.core.creative_director_v3 import run_hybrid_production_pipeline
 from app.core.job_engine import JobContext, JobEngine
 from app.core.master_packager import run_master_packaging_render_pipeline
 from app.core.media_ingest import EXTENSION_TO_MIME, mount_local_file
@@ -466,6 +467,30 @@ def _make_master_package_render_handler(vram_arbiter: VRAMLeaseManager):
     return handle_master_package_render
 
 
+def _make_hybrid_v3_produce_handler(provider_gateway: BillableProviderGateway):
+    def handle_hybrid_v3_produce(payload: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+        project_id = str(payload.get("project_id") or ctx.project_id or "").strip()
+        if not project_id:
+            raise ValueError("payload 缺少必填字段 project_id")
+        raw_sids = payload.get("shot_ids")
+        shot_ids = [str(x) for x in raw_sids] if isinstance(raw_sids, list) and raw_sids else None
+        return run_hybrid_production_pipeline(
+            job_id=ctx.job_id,
+            project_id=project_id,
+            shot_ids=shot_ids,
+            prefer_t2i_plus_motion=bool(payload.get("prefer_t2i_plus_motion", True)),
+            auto_lock_animatic=bool(payload.get("auto_lock_animatic", True)),
+            db_manager=ctx.db_manager,
+            settings=ctx.settings,
+            provider_gateway=provider_gateway,
+            reservations=provider_gateway.reservations,
+            report_progress=ctx.report_progress,
+            check_cancelled=ctx.check_cancelled,
+        )
+
+    return handle_hybrid_v3_produce
+
+
 def register_builtin_handlers(
     engine: JobEngine,
     *,
@@ -488,6 +513,10 @@ def register_builtin_handlers(
         engine.register_handler(
             "shot_takes_generate",
             _make_shot_takes_generate_handler(provider_gateway),
+        )
+        engine.register_handler(
+            "hybrid_v3_produce",
+            _make_hybrid_v3_produce_handler(provider_gateway),
         )
     if vram_arbiter is not None:
         engine.register_handler(

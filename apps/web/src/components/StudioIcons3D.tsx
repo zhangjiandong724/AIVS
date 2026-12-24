@@ -123,6 +123,7 @@ export const SIX_PIPELINE_STEPS: PipelineStepSpec[] = [
     outputs: ["不可变 PlanVersion 脚本快照", "毫秒级字词强制对齐音轨", "可增删拆合拖拽原子分镜表"],
     apiSlot: "POST /api/v1/projects/{id}/plans/{vid}/audio-lock · /shots",
     subItems: [
+      { id: "hybrid_v3", label: "3.0 创意混剪" },
       { id: "script", label: "脚本与广告法" },
       { id: "audio", label: "配音与毫秒对齐" },
       { id: "shots", label: "原子分镜表" },

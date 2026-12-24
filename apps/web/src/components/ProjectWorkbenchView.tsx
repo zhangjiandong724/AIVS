@@ -52,6 +52,7 @@ import type {
   TargetPlatform,
 } from "@/lib/types";
 import { BrandMark, FloatingIcon3D, SIX_PIPELINE_STEPS, type StepId } from "./StudioIcons3D";
+import { CreativeHybridStudioPanel } from "./CreativeHybridStudioPanel";
 import { ReferenceAnalysisPanel } from "./ReferenceAnalysisPanel";
 import { CreativeScriptPanel } from "./CreativeScriptPanel";
 import { ShootabilityLinterPanel } from "./ShootabilityLinterPanel";
@@ -1328,7 +1329,21 @@ export function ProjectWorkbenchView({
                   </div>
                 )}
 
-                {/* STEP 03 分镜与音轨 → 脚本与广告法 / 配音与毫秒对齐 / 原子分镜表（Phase 2 Step 2.3 + 2.4） */}
+                {/* STEP 03 分镜与音轨 → AIVS 3.0 创意混剪 / 脚本与广告法 / 配音与毫秒对齐 / 原子分镜表 */}
+                {activeStepId === "step3" && activeSubId === "hybrid_v3" && (
+                  <CreativeHybridStudioPanel
+                    project={project}
+                    onOpenFileDrawer={onOpenFileDrawer}
+                    onOpenKeyVaultDrawer={onOpenKeyVaultDrawer}
+                    onJumpToAudioLock={() => setActiveSubId("audio")}
+                    onJumpToDelivery={() => {
+                      setActiveStepId("step6");
+                      setActiveSubId("timeline");
+                    }}
+                    onRefreshAll={onRefreshAll}
+                    onNotify={onNotify}
+                  />
+                )}
                 {activeStepId === "step3" && activeSubId === "script" && (
                   <CreativeScriptPanel
                     project={project}

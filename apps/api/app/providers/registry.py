@@ -32,6 +32,7 @@ from app.providers.cloud_adapters import (
     OpenAICompatImageAdapter,
     OpenAICompatLLMAdapter,
     OpenAICompatTTSAdapter,
+    OpenAICompatVisionAdapter,
 )
 from app.providers.mock_adapters import (
     MockAudioTTSAdapter,
@@ -318,12 +319,28 @@ class ProviderRegistry:
         if slot == "vision":
             if p == "mock_offline":
                 return MockVisionAdapter(model_name=cfg.model_name or "mock-vision-v2")
-            if p in ("gemini", "aggregator_gateway"):
+            if p == "gemini":
                 return GeminiVisionAdapter(
                     api_key=cfg.api_key,
                     model_name=cfg.model_name or "gemini-2.5-flash",
                     base_url=cfg.base_url or "https://generativelanguage.googleapis.com/v1beta",
                     timeout_sec=timeout,
+                )
+            if p in ("aggregator_gateway", "openai_compat", "openai", "qwen", "volcengine_ark", "openrouter"):
+                default_vision_urls = {
+                    "aggregator_gateway": "https://agentai.token6688.com/v1",
+                    "qwen": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+                    "volcengine_ark": "https://ark.cn-beijing.volces.com/api/v3",
+                    "openai": "https://api.openai.com/v1",
+                    "openai_compat": "https://api.openai.com/v1",
+                    "openrouter": "https://openrouter.ai/api/v1",
+                }
+                return OpenAICompatVisionAdapter(
+                    base_url=cfg.base_url or default_vision_urls.get(p, "https://api.openai.com/v1"),
+                    api_key=cfg.api_key,
+                    model_name=cfg.model_name or "gemini-2.5-flash",
+                    timeout_sec=timeout,
+                    provider_label=p,
                 )
             raise ProviderConfigError(slot, cfg.provider, f"不支持的 Vision 驱动类型：{cfg.provider}")
 

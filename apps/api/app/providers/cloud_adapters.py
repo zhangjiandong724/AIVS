@@ -592,6 +592,293 @@ class GeminiVisionAdapter(VisionUnderstandAdapter):
         )
         return dna, usage
 
+    async def inspect_images_structured(
+        self,
+        image_data_uris: list[tuple[str, str]],
+        prompt: str,
+        response_schema: type[TModel],
+    ) -> tuple[TModel, UsageCost]:
+        """使用 Gemini 原生接口批量看图（或原片抽帧拼图）并返回强 Schema JSON。"""
+        if not self.api_key:
+            raise ProviderConfigError("vision", self.provider_name, "缺少 Gemini API Key")
+        t0 = time.perf_counter()
+        parts: list[dict[str, Any]] = []
+        for label, data_uri in image_data_uris:
+            if label:
+                parts.append({"text": f"[素材标识：{label}]"})
+            if ";base64," in data_uri:
+                head, b64 = data_uri.split(";base64,", 1)
+                mime = head.replace("data:", "") or "image/jpeg"
+                parts.append({"inlineData": {"mimeType": mime, "data": b64}})
+        schema_hint = json.dumps(response_schema.model_json_schema(), ensure_ascii=False)
+        parts.append({"text": f"{prompt}\n\n仅返回严格匹配以下 JSON Schema 的纯 JSON：\n{schema_hint}"})
+        payload = {
+            "contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
+        }
+        url = f"{self.base_url}/models/{self.model_name}:generateContent?key={self.api_key}"
+        async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
+            resp = await client.post(url, json=payload)
+        if resp.status_code >= 400:
+            raise ProviderInvocationError("vision", self.provider_name, self.model_name, resp.text[:300], http_status=resp.status_code)
+        data = resp.json()
+        raw_text = str(((data.get("candidates") or [{}])[0].get("content") or {}).get("parts", [{}])[0].get("text", ""))
+        parsed = response_schema.model_validate_json(extract_json_payload(raw_text))
+        usage = UsageCost(
+            adapter_type="vision",
+            provider=self.provider_name,
+            model_name=self.model_name,
+            usage_units=float(max(1, len(image_data_uris))),
+            unit_name="images",
+            amount_cny=calculate_unit_cost_cny(self.model_name, float(max(1, len(image_data_uris))), fallback_unit="images", fallback_unit_cny=0.02),
+            latency_ms=max(1, int((time.perf_counter() - t0) * 1000)),
+        )
+        return parsed, usage
+
+
+def encode_image_to_jpeg_data_uri(image_path: Path, *, max_edge: int = 768, quality: int = 82) -> str:
+    """将本地图片无损比例缩放到 max_edge 以内并转为 JPEG data URI，供聚合站多模态接口极速低成本看图。"""
+    from io import BytesIO
+    from PIL import Image, ImageOps
+
+    with Image.open(image_path) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        im.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+        buf = BytesIO()
+        im.save(buf, format="JPEG", quality=quality, optimize=True)
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    return f"data:image/jpeg;base64,{b64}"
+
+
+def build_video_contact_sheet_data_uri(
+    video_path: Path,
+    *,
+    num_frames: int = 6,
+    tile_w: int = 420,
+    tile_h: int = 236,
+) -> tuple[str, list[int]]:
+    """
+    用 FFmpeg 从实拍原片等距抽取关键帧，拼成带精确时间戳（mm:ss）的 3×2 网格高清 Contact Sheet，
+    让任意聚合站视觉模型（Gemini/GPT-4o/Qwen-VL/Doubao-Vision）看懂整段视频并精准指出高光裁剪秒数。
+    """
+    import subprocess
+    import tempfile
+    from io import BytesIO
+    from PIL import Image, ImageDraw, ImageOps
+
+    from app.core.media_probe import find_media_binary
+
+    settings = get_settings()
+    meta = probe_media_file(video_path, "video", settings)
+    dur_ms = max(2000, int(meta.duration_ms or 10_000))
+    n = max(2, min(6, int(num_frames)))
+    # 避开绝对黑帧的 0ms 和尾帧，在 6% ~ 92% 间均匀采样
+    sample_ms = [int(dur_ms * (0.06 + (0.86 * i / max(1, n - 1)))) for i in range(n)]
+    ffmpeg_bin = find_media_binary("ffmpeg") or "ffmpeg"
+
+    cols = 3 if n >= 3 else n
+    rows = (n + cols - 1) // cols
+    sheet = Image.new("RGB", (cols * tile_w, rows * tile_h), (12, 13, 17))
+    draw = ImageDraw.Draw(sheet)
+
+    with tempfile.TemporaryDirectory(prefix="aivs_cs_") as td:
+        for idx, ts_ms in enumerate(sample_ms):
+            frame_file = Path(td) / f"f_{idx}.jpg"
+            cmd = [
+                ffmpeg_bin,
+                "-y",
+                "-ss",
+                f"{ts_ms / 1000.0:.3f}",
+                "-i",
+                str(video_path),
+                "-frames:v",
+                "1",
+                "-q:v",
+                "4",
+                str(frame_file),
+            ]
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=20)
+            col = idx % cols
+            row = idx // cols
+            ox, oy = col * tile_w, row * tile_h
+            if frame_file.is_file() and frame_file.stat().st_size > 200:
+                try:
+                    with Image.open(frame_file) as fim:
+                        fitted = ImageOps.fit(fim.convert("RGB"), (tile_w, tile_h), method=Image.Resampling.LANCZOS)
+                        sheet.paste(fitted, (ox, oy))
+                except Exception:
+                    pass
+            # 在每格左上角打上清晰时间戳与毫秒标注
+            sec = ts_ms / 1000.0
+            mm = int(sec // 60)
+            ss = sec % 60
+            tag = f"#{idx + 1} {mm:02d}:{ss:04.1f} ({ts_ms}ms)"
+            draw.rectangle([ox + 6, oy + 6, ox + 178, oy + 28], fill=(10, 12, 16))
+            draw.text((ox + 12, oy + 11), tag, fill=(242, 201, 76))
+
+    buf = BytesIO()
+    sheet.save(buf, format="JPEG", quality=84, optimize=True)
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    return f"data:image/jpeg;base64,{b64}", sample_ms
+
+
+class OpenAICompatVisionAdapter(VisionUnderstandAdapter):
+    """通用 OpenAI 兼容多模态视觉驱动：全面打通聚合中继站（Token6688 / OpenRouter / Qwen-VL / Doubao-Vision / GPT-4o / Gemini 中转）。"""
+
+    provider_name = "aggregator_gateway"
+    is_mock = False
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        api_key: str,
+        model_name: str = "gemini-2.5-flash",
+        timeout_sec: float = 120.0,
+        provider_label: str = "aggregator_gateway",
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key
+        self.model_name = model_name
+        self.timeout_sec = timeout_sec
+        self.provider_name = provider_label
+
+    def estimate_cost_cny(self, duration_ms: int = 30_000) -> float:
+        return calculate_unit_cost_cny(self.model_name, max(1.0, duration_ms / 1000.0), fallback_unit="seconds", fallback_unit_cny=0.015)
+
+    async def ping(self) -> ProviderPingResult:
+        if not self.base_url or not self.api_key:
+            raise ProviderConfigError("vision", self.provider_name, "缺少聚合站 Vision Base URL 或 API Key")
+        t0 = time.perf_counter()
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.get(
+                    f"{self.base_url}/models",
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                )
+            ok = resp.status_code < 400
+            return ProviderPingResult(
+                ok=ok,
+                slot="vision",
+                provider=self.provider_name,
+                model_name=self.model_name,
+                latency_ms=max(1, int((time.perf_counter() - t0) * 1000)),
+                message="聚合站多模态视觉接口连通正常" if ok else f"HTTP {resp.status_code}: {resp.text[:140]}",
+            )
+        except Exception as exc:
+            return ProviderPingResult(
+                ok=False,
+                slot="vision",
+                provider=self.provider_name,
+                model_name=self.model_name,
+                latency_ms=max(1, int((time.perf_counter() - t0) * 1000)),
+                message=f"网络异常：{exc}",
+            )
+
+    async def inspect_images_structured(
+        self,
+        image_data_uris: list[tuple[str, str]],
+        prompt: str,
+        response_schema: type[TModel],
+        *,
+        max_retries: int = 1,
+    ) -> tuple[TModel, UsageCost]:
+        """通过标准 OpenAI /chat/completions + image_url 协议发送图片或原片抽帧拼图，返回强 Schema 结构化结果。"""
+        if not self.base_url or not self.api_key:
+            raise ProviderConfigError("vision", self.provider_name, "缺少聚合站 Vision Base URL 或 API Key")
+
+        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        schema_json = json.dumps(response_schema.model_json_schema(), ensure_ascii=False)
+        user_content: list[dict[str, Any]] = [
+            {
+                "type": "text",
+                "text": (
+                    f"{prompt}\n\n"
+                    "【强契约输出】仅返回严格符合以下 JSON Schema 的合法 JSON，不要输出任何额外说明或 Markdown 围栏：\n"
+                    f"{schema_json}"
+                ),
+            }
+        ]
+        for label, data_uri in image_data_uris:
+            if label:
+                user_content.append({"type": "text", "text": f"▼ 对应素材：{label}"})
+            user_content.append({"type": "image_url", "image_url": {"url": data_uri}})
+
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": "你是顶级商业广告视觉总监与剪辑指导，擅长看懂实拍图与视频抽帧并输出精准 JSON。"},
+            {"role": "user", "content": user_content},
+        ]
+
+        last_err = ""
+        t0 = time.perf_counter()
+        async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
+            for attempt in range(1 + max(0, max_retries)):
+                body: dict[str, Any] = {
+                    "model": self.model_name,
+                    "messages": messages,
+                    "temperature": 0.2,
+                }
+                if attempt == 0:
+                    body["response_format"] = {"type": "json_object"}
+                resp = await client.post(f"{self.base_url}/chat/completions", headers=headers, json=body)
+                if resp.status_code == 400 and "response_format" in body:
+                    body.pop("response_format", None)
+                    resp = await client.post(f"{self.base_url}/chat/completions", headers=headers, json=body)
+                if resp.status_code >= 400:
+                    raise ProviderInvocationError(
+                        "vision", self.provider_name, self.model_name, resp.text[:300], http_status=resp.status_code
+                    )
+                data = resp.json()
+                raw_text = str(((data.get("choices") or [{}])[0].get("message") or {}).get("content", ""))
+                u = data.get("usage") or {}
+                in_tok = int(u.get("prompt_tokens") or (estimate_text_tokens(prompt) + len(image_data_uris) * 650))
+                out_tok = int(u.get("completion_tokens") or estimate_text_tokens(raw_text))
+                try:
+                    parsed = response_schema.model_validate_json(extract_json_payload(raw_text))
+                    usage = UsageCost(
+                        adapter_type="vision",
+                        provider=self.provider_name,
+                        model_name=self.model_name,
+                        usage_units=float(in_tok + out_tok),
+                        unit_name="tokens",
+                        amount_cny=calculate_token_cost_cny(self.model_name, in_tok, out_tok),
+                        prompt_tokens=in_tok,
+                        completion_tokens=out_tok,
+                        latency_ms=max(1, int((time.perf_counter() - t0) * 1000)),
+                    )
+                    return parsed, usage
+                except (ValueError, ValidationError) as exc:
+                    last_err = str(exc)
+                    messages.append({"role": "assistant", "content": raw_text})
+                    messages.append({"role": "user", "content": f"JSON 校验失败，请仅输出修复后的纯 JSON：\n{last_err}"})
+
+        raise StructuredOutputValidationError(response_schema.__name__, 1 + max_retries, last_err)
+
+    async def analyze_video(
+        self,
+        video_path: Path,
+        prompt: str,
+        *,
+        model_tier: ModelTier = "balanced",
+    ) -> tuple[VideoStructureDNA, UsageCost]:
+        if not video_path.exists():
+            raise ProviderInvocationError("vision", self.provider_name, self.model_name, f"视频文件不存在：{video_path}")
+        meta = probe_media_file(video_path, "video", get_settings())
+        dur_ms = int(meta.duration_ms or 15_000)
+        sheet_uri, sample_ms = await asyncio.to_thread(build_video_contact_sheet_data_uri, video_path, num_frames=6)
+        full_prompt = (
+            f"{prompt}\n"
+            f"该视频总时长 {dur_ms}ms，以下拼图按时间顺序展示了 6 个关键时间点（毫秒：{sample_ms}）。"
+            f"请结合画面内容输出完整的 VideoStructureDNA JSON（duration_ms={dur_ms}）。"
+        )
+        dna, usage = await self.inspect_images_structured(
+            [(f"{video_path.name} (6帧时间轴拼图)", sheet_uri)],
+            full_prompt,
+            VideoStructureDNA,
+        )
+        usage.raw_meta["model_tier"] = model_tier
+        return dna, usage
+
 
 class ComfyUILocalImageAdapter(ImageAdapter):
     """本地 RTX 4080 ComfyUI 无头图像生成驱动（边际云费用 ¥0.00）。"""

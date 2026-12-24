@@ -24,6 +24,8 @@ import type {
   ComplianceGate,
   CostLedgerItem,
   HealthResponse,
+  HybridMixStyle,
+  HybridStudioOverview,
   JobItem,
   JobQueueStatus,
   LicenseStatus,
@@ -52,6 +54,7 @@ import type {
   ShootabilityLintReport,
   ShotItem,
   ShotMutationResponse,
+  ShotSourceMode,
   ShotSpecInputItem,
   SkillRecipeItem,
   SkillScope,
@@ -1082,4 +1085,80 @@ export const api = {
       method: "POST",
       body: JSON.stringify(slots ? { slots } : {}),
     }),
+
+  // AIVS 3.0：多模态创意理解与四源混剪引擎
+  getHybridOverview: (projectId: string) =>
+    request<HybridStudioOverview>(`/api/v1/projects/${projectId}/hybrid`),
+  indexHybridMedia: (
+    projectId: string,
+    body?: { media_ids?: string[]; creative_context?: string; force_reindex?: boolean }
+  ) =>
+    request<{
+      project_id: string;
+      indexed_count: number;
+      image_count: number;
+      video_count: number;
+      cloud_vision_used: boolean;
+      vision_provider: string;
+      vision_model: string;
+      total_cost_cny: number;
+      warnings: string[];
+      overview: HybridStudioOverview;
+    }>(`/api/v1/projects/${projectId}/hybrid/index-media`, {
+      method: "POST",
+      body: JSON.stringify(body || {}),
+    }),
+  generateHybridPlan: (
+    projectId: string,
+    body: {
+      creative_prompt: string;
+      media_ids?: string[];
+      mix_style?: HybridMixStyle;
+      target_duration_sec?: number;
+      auto_index_missing?: boolean;
+    }
+  ) =>
+    request<{
+      project_id: string;
+      plan_version_id: string;
+      version_no: number;
+      concept_title: string;
+      llm_provider: string;
+      llm_model: string;
+      llm_cost_cny: number;
+      overview: HybridStudioOverview;
+    }>(`/api/v1/projects/${projectId}/hybrid/plan`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  patchHybridShot: (
+    projectId: string,
+    shotId: string,
+    body: {
+      source_mode?: ShotSourceMode;
+      source_media_id?: string | null;
+      clear_source_media?: boolean;
+      trim_in_ms?: number | null;
+      trim_out_ms?: number | null;
+      camera_motion?: string;
+      ai_generation_prompt?: string;
+      visual_desc?: string;
+      narration_text?: string;
+    }
+  ) =>
+    request<HybridStudioOverview>(`/api/v1/projects/${projectId}/hybrid/shots/${shotId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  submitHybridProduction: (
+    projectId: string,
+    body?: { shot_ids?: string[]; prefer_t2i_plus_motion?: boolean; auto_lock_animatic?: boolean }
+  ) =>
+    request<{ job_id: string; status: string; project_id: string; sse_url: string }>(
+      `/api/v1/projects/${projectId}/hybrid/produce`,
+      {
+        method: "POST",
+        body: JSON.stringify(body || { prefer_t2i_plus_motion: true, auto_lock_animatic: true }),
+      }
+    ),
 };
