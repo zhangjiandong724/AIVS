@@ -54,6 +54,7 @@ import type {
 import { BrandMark, FloatingIcon3D, SIX_PIPELINE_STEPS, type StepId } from "./StudioIcons3D";
 import { AutopilotStudioPanel } from "./AutopilotStudioPanel";
 import { CreativeHybridStudioPanel } from "./CreativeHybridStudioPanel";
+import { DramaStudioPanel } from "./DramaStudioPanel";
 import { ReferenceAnalysisPanel } from "./ReferenceAnalysisPanel";
 import { CreativeScriptPanel } from "./CreativeScriptPanel";
 import { ShootabilityLinterPanel } from "./ShootabilityLinterPanel";
@@ -1062,6 +1063,19 @@ export function ProjectWorkbenchView({
 
               <div className="min-w-0 flex-1 overflow-y-auto p-5 xl:p-6">
                 {/* STEP 01 子目实现 */}
+                {activeStepId === "step1" && activeSubId === "drama_studio" && (
+                  <DramaStudioPanel
+                    project={project}
+                    onOpenKeyVaultDrawer={onOpenKeyVaultDrawer}
+                    onOpenDirector3D={onOpenDirector3D}
+                    onJumpToExports={() => {
+                      setActiveStepId("step6");
+                      setActiveSubId("export");
+                    }}
+                    onRefreshAll={onRefreshAll}
+                    onNotify={onNotify}
+                  />
+                )}
                 {activeStepId === "step1" && activeSubId === "autopilot" && (
                   <AutopilotStudioPanel
                     project={project}

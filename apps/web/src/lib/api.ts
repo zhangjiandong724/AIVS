@@ -25,6 +25,8 @@ import type {
   CommentShotReworkResponse,
   ComplianceGate,
   CostLedgerItem,
+  DramaGenerationChannel,
+  DramaStudioOverview,
   HealthResponse,
   HybridMixStyle,
   HybridStudioOverview,
@@ -1203,4 +1205,82 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
+
+  // AIVS 4.0：真·短剧全流程制片工坊（Drama Studio）
+  getDramaStudio: (projectId: string) =>
+    request<DramaStudioOverview>(`/api/v1/projects/${projectId}/drama`),
+  bootstrapDramaEpisode: (projectId: string, body?: { premise?: string; episode_no?: number }) =>
+    request<DramaStudioOverview>(`/api/v1/projects/${projectId}/drama/bootstrap`, {
+      method: "POST",
+      body: JSON.stringify(body || {}),
+    }),
+  patchDramaCharacter: (
+    projectId: string,
+    charId: string,
+    body: Partial<{
+      name: string;
+      role_title: string;
+      appearance_anchor_en: string;
+      voice_id: string;
+      voice_label: string;
+      view_front_media_id: string;
+      view_closeup_media_id: string;
+      view_side_media_id: string;
+      view_detail_media_id: string;
+      locked: boolean;
+    }>
+  ) =>
+    request<DramaStudioOverview>(`/api/v1/projects/${projectId}/drama/characters/${charId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  patchDramaShot: (
+    projectId: string,
+    shotId: string,
+    body: Partial<{
+      duration_ms: number;
+      shot_size: string;
+      camera_angle: string;
+      camera_motion: string;
+      staging_axis: string;
+      action_start: string;
+      action_middle: string;
+      action_end: string;
+      speaker_character_id: string;
+      speaker_name: string;
+      dialogue: string;
+      sfx_cue: string;
+      first_frame_prompt: string;
+      negative_prompt: string;
+      video_motion_prompt: string;
+      generation_channel: DramaGenerationChannel;
+      first_frame_media_id: string;
+      director3d_ref_media_id: string;
+      selected_video_take_id: string;
+      trim_in_ms: number;
+      trim_out_ms: number;
+      transition_out: "cut" | "crossfade_200ms" | "flash_black_150ms";
+    }>
+  ) =>
+    request<DramaStudioOverview>(`/api/v1/projects/${projectId}/drama/shots/${shotId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  exportDramaShotComfyWorkflow: (projectId: string, shotId: string) =>
+    request<{ shot_id: string; shot_no: number; mode: string; workflow_graph: Record<string, unknown> }>(
+      `/api/v1/projects/${projectId}/drama/shots/${shotId}/comfyui-workflow`
+    ),
+  submitDramaGenerateVideos: (
+    projectId: string,
+    body?: { shot_ids?: string[]; allow_local_fallback?: boolean }
+  ) =>
+    request<{ job_id: string; status: string; project_id: string; sse_url: string }>(
+      `/api/v1/projects/${projectId}/drama/generate-videos`,
+      { method: "POST", body: JSON.stringify(body || { allow_local_fallback: true }) }
+    ),
+  submitDramaAssembleEpisode: (projectId: string) =>
+    request<{ job_id: string; status: string; project_id: string; sse_url: string }>(
+      `/api/v1/projects/${projectId}/drama/assemble`,
+      { method: "POST" }
+    ),
 };

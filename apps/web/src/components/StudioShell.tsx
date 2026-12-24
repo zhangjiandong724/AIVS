@@ -463,7 +463,7 @@ export function StudioShell() {
                     AIVS
                   </span>
                   <span className="hidden text-[12px] font-medium tracking-[0.16em] text-[var(--text-muted)] sm:inline">
-                    STUDIO 3.0
+                    STUDIO 4.0
                   </span>
                 </button>
 
@@ -471,10 +471,11 @@ export function StudioShell() {
                 <div className="hidden items-center gap-1 border-l border-white/10 pl-3 lg:flex">
                   <button
                     type="button"
-                    data-testid="topbar-autopilot-btn"
+                    data-testid="topbar-drama-v4-btn"
                     onClick={() => {
-                      if (projects.length > 0) {
-                        enterProjectWorkbench(projects[0].id, "step1");
+                      const dramaProj = projects.find((p) => p.blueprint_type === "short_drama") || projects[0];
+                      if (dramaProj) {
+                        enterProjectWorkbench(dramaProj.id, "step1");
                       } else {
                         setNewProjectBp("short_drama");
                       }
@@ -482,7 +483,7 @@ export function StudioShell() {
                     className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--accent-bright)] transition-colors hover:bg-[var(--accent-surface)]/80"
                   >
                     <Sparkles className="h-3 w-3 text-[var(--accent)]" />
-                    AI 全自动制片
+                    4.0 真短剧工坊
                   </button>
                   <button
                     type="button"

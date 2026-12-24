@@ -11,6 +11,7 @@ from app.core.autopilot_orchestrator import run_autopilot_pipeline
 from app.core.comfyui_workflows import run_comfyui_studio_render
 from app.core.compliance import _collect_project_media_ids, evaluate_compliance_gate
 from app.core.creative_director_v3 import run_hybrid_production_pipeline
+from app.core.drama_studio import run_drama_episode_assembly, run_drama_shots_video_generation
 from app.core.job_engine import JobContext, JobEngine
 from app.core.master_packager import run_master_packaging_render_pipeline
 from app.core.media_ingest import EXTENSION_TO_MIME, mount_local_file
@@ -519,6 +520,46 @@ def _make_autopilot_run_handler(provider_gateway: BillableProviderGateway):
     return handle_autopilot_run
 
 
+def _make_drama_generate_videos_handler(
+    provider_gateway: BillableProviderGateway,
+    vram_arbiter: VRAMLeaseManager | None,
+):
+    def handle_drama_generate_videos(payload: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+        project_id = str(payload.get("project_id") or ctx.project_id or "").strip()
+        if not project_id:
+            raise ValueError("payload 缺少必填字段 project_id")
+        raw_sids = payload.get("shot_ids")
+        shot_ids = [str(x) for x in raw_sids] if isinstance(raw_sids, list) and raw_sids else None
+        return run_drama_shots_video_generation(
+            job_id=ctx.job_id,
+            project_id=project_id,
+            shot_ids=shot_ids,
+            allow_local_fallback=bool(payload.get("allow_local_fallback", True)),
+            db_manager=ctx.db_manager,
+            settings=ctx.settings,
+            provider_gateway=provider_gateway,
+            vram_arbiter=vram_arbiter,
+            report_progress=ctx.report_progress,
+            check_cancelled=ctx.check_cancelled,
+        )
+
+    return handle_drama_generate_videos
+
+
+def handle_drama_assemble_episode(payload: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+    project_id = str(payload.get("project_id") or ctx.project_id or "").strip()
+    if not project_id:
+        raise ValueError("payload 缺少必填字段 project_id")
+    return run_drama_episode_assembly(
+        job_id=ctx.job_id,
+        project_id=project_id,
+        db_manager=ctx.db_manager,
+        settings=ctx.settings,
+        report_progress=ctx.report_progress,
+        check_cancelled=ctx.check_cancelled,
+    )
+
+
 def register_builtin_handlers(
     engine: JobEngine,
     *,
@@ -529,7 +570,12 @@ def register_builtin_handlers(
     engine.register_handler("project_compliance_audit", handle_project_compliance_audit)
     engine.register_handler("synthetic_workload", handle_synthetic_workload)
     engine.register_handler("timeline_audio_mix", handle_timeline_audio_mix)
+    engine.register_handler("drama_assemble_episode", handle_drama_assemble_episode)
     if provider_gateway is not None:
+        engine.register_handler(
+            "drama_generate_videos",
+            _make_drama_generate_videos_handler(provider_gateway, vram_arbiter),
+        )
         engine.register_handler(
             "reference_video_analyze",
             _make_reference_video_analyze_handler(provider_gateway),

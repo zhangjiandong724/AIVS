@@ -80,6 +80,7 @@ export const SIX_PIPELINE_STEPS: PipelineStepSpec[] = [
     outputs: ["Project 状态机立项单", "零拷贝 SHA-256 媒体台账", "Phase 2：爆款节奏骨架与脚本快照"],
     apiSlot: "POST /api/v1/projects · POST /projects/{id}/reference-analysis",
     subItems: [
+      { id: "drama_studio", label: "4.0 真短剧工坊" },
       { id: "autopilot", label: "AI 全自动总控" },
       { id: "setup", label: "起步与蓝图" },
       { id: "blueprint_dag", label: "专用 DAG 引擎" },

@@ -2042,3 +2042,159 @@ export interface AutopilotStateRecord {
   } | null;
   updated_at: string;
 }
+
+// AIVS 4.0：真·短剧全流程制片工坊（角色多视图资产 + 站位 Staging + 10字段细节提示词 + 双轨 ComfyUI/云端视频 + 剪片成剧）
+export type DramaGenerationChannel =
+  | "comfyui_i2v"
+  | "comfyui_t2v"
+  | "director3d_ref"
+  | "cloud_i2v"
+  | "cloud_t2v";
+
+export interface DramaCharacterAssetItem {
+  id: string;
+  name: string;
+  role_title: string;
+  age_and_temperament: string;
+  costume_and_props: string;
+  appearance_anchor_en: string;
+  voice_id: string;
+  voice_label: string;
+  bible_asset_id: string | null;
+  view_front_media_id: string | null;
+  view_closeup_media_id: string | null;
+  view_side_media_id: string | null;
+  view_detail_media_id: string | null;
+  locked: boolean;
+}
+
+export interface DramaSceneAssetItem {
+  id: string;
+  name: string;
+  time_of_day: string;
+  architecture_notes: string;
+  lighting_mood: string;
+  scene_prompt_en: string;
+  bible_asset_id: string | null;
+  reference_media_id: string | null;
+}
+
+export interface DramaPropAssetItem {
+  id: string;
+  name: string;
+  narrative_purpose: string;
+  prop_prompt_en: string;
+  bible_asset_id: string | null;
+  reference_media_id: string | null;
+}
+
+export interface DramaSceneBreakdownItem {
+  scene_no: number;
+  title: string;
+  scene_asset_id: string;
+  location: string;
+  time_of_day: string;
+  staging_layout: string;
+  conflict_goal: string;
+  character_ids: string[];
+}
+
+export interface DramaVideoTakeItem {
+  take_id: string;
+  take_no: number;
+  channel_requested: DramaGenerationChannel;
+  actual_backend: string;
+  model_name: string;
+  media_id: string;
+  stream_url: string;
+  duration_ms: number;
+  width: number;
+  height: number;
+  cost_cny: number;
+  workflow_json_path: string | null;
+  note: string;
+  created_at: string;
+}
+
+export interface DramaShotCardItem {
+  shot_id: string;
+  shot_no: number;
+  scene_no: number;
+  beat_label: string;
+  duration_ms: number;
+  shot_size: string;
+  camera_angle: string;
+  camera_motion: string;
+  staging_axis: string;
+  character_ids: string[];
+  scene_id: string | null;
+  prop_ids: string[];
+  action_start: string;
+  action_middle: string;
+  action_end: string;
+  speaker_character_id: string | null;
+  speaker_name: string;
+  dialogue: string;
+  sfx_cue: string;
+  first_frame_prompt: string;
+  negative_prompt: string;
+  video_motion_prompt: string;
+  generation_channel: DramaGenerationChannel;
+  first_frame_media_id: string | null;
+  director3d_ref_media_id: string | null;
+  video_takes: DramaVideoTakeItem[];
+  selected_video_take_id: string | null;
+  trim_in_ms: number;
+  trim_out_ms: number | null;
+  transition_out: "cut" | "crossfade_200ms" | "flash_black_150ms";
+}
+
+export interface DramaEpisodeRenderRecordItem {
+  render_id: string;
+  episode_title: string;
+  media_id: string;
+  stream_url: string;
+  download_url: string;
+  duration_ms: number;
+  width: number;
+  height: number;
+  fps: number;
+  size_bytes: number;
+  encoder: string;
+  integrated_lufs: number | null;
+  true_peak_dbtp: number | null;
+  sync_delta_ms: number;
+  has_b_frames: number;
+  shots_assembled: number;
+  speakers_count: number;
+  rendered_at: string;
+}
+
+export interface DramaStudioOverview {
+  project_id: string;
+  project_title: string;
+  initialized: boolean;
+  state: {
+    project_id: string;
+    episode_no: number;
+    episode_title: string;
+    genre_and_tone: string;
+    master_visual_bible: string;
+    characters: DramaCharacterAssetItem[];
+    scenes: DramaSceneAssetItem[];
+    props: DramaPropAssetItem[];
+    scene_breakdowns: DramaSceneBreakdownItem[];
+    shots: DramaShotCardItem[];
+    episode_renders: DramaEpisodeRenderRecordItem[];
+    updated_at: string;
+  } | null;
+  voice_presets: Array<{ voice_id: string; label: string; role_hint: string }>;
+  dual_track_status: {
+    comfyui: { online: boolean; base_url: string; wan_nodes_ready: boolean; latency_ms: number; message: string };
+    cloud_video: { provider: string; model: string; live: boolean };
+    cloud_image: { provider: string; model: string; live: boolean };
+    llm: { provider: string; model: string; live: boolean };
+  };
+  available_images: Array<{ media_id: string; name: string; stream_url: string }>;
+  available_videos: Array<{ media_id: string; name: string; stream_url: string; duration_ms: number | null }>;
+}
