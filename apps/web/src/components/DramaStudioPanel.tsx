@@ -14,11 +14,15 @@ import {
   Layers,
   Loader2,
   Mic,
+  Pause,
   Play,
+  RotateCcw,
   Scissors,
   Sparkles,
   Users,
   Video,
+  Volume2,
+  VolumeX,
   Wand2,
 } from "lucide-react";
 import { api, mediaAbsoluteUrl } from "@/lib/api";
@@ -39,6 +43,480 @@ const CHANNEL_LABELS: Record<DramaGenerationChannel, string> = {
   cloud_i2v: "轨道 2 · 云端聚合站图生视频 (I2V)",
   cloud_t2v: "轨道 2 · 云端聚合站文生视频 (T2V)",
 };
+
+function fmtDramaSec(sec: number): string {
+  const safe = Number.isFinite(sec) && sec >= 0 ? sec : 0;
+  const m = Math.floor(safe / 60);
+  const s = Math.floor(safe % 60);
+  const d = Math.floor((safe - Math.floor(safe)) * 10);
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${d}`;
+}
+
+/**
+ * 电影厂级 60fps 翡翠绿进度条 + 本机声卡（LocalAudioDeck）双向同步视频播放器：
+ * 彻底解决内置 WebView 浏览器默认静音、进度条粗糙漂移、暂停不停音或拖动丢音的问题。
+ */
+function DramaEmeraldVideoPlayer({
+  projectId,
+  videoStreamUrl,
+  syncAudioMediaId,
+  durationMs,
+  maxHeightClass = "max-h-[460px]",
+}: {
+  projectId: string;
+  videoStreamUrl: string;
+  syncAudioMediaId?: string | null;
+  durationMs: number;
+  maxHeightClass?: string;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [curTime, setCurTime] = useState(0);
+  const [duration, setDuration] = useState(Math.max(0.5, (durationMs || 1000) / 1000));
+  const [localAudioSync, setLocalAudioSync] = useState(Boolean(syncAudioMediaId));
+  const [muted, setMuted] = useState(false);
+  const draggingRef = useRef(false);
+
+  // 当切换视频或卸载组件时无条件停止本机声卡，杜绝残留音频
+  useEffect(() => {
+    setPlaying(false);
+    setCurTime(0);
+    setDuration(Math.max(0.5, (durationMs || 1000) / 1000));
+    setLocalAudioSync(Boolean(syncAudioMediaId));
+    return () => {
+      void api.controlLocalAudioDeck(projectId, { action: "stop" }).catch(() => undefined);
+    };
+  }, [projectId, videoStreamUrl, syncAudioMediaId, durationMs]);
+
+  // 60fps requestAnimationFrame 精准读取 video.currentTime 驱动翡翠绿进度条
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const el = videoRef.current;
+      if (el && !draggingRef.current) {
+        setCurTime(el.currentTime);
+        if (el.duration && Number.isFinite(el.duration) && el.duration > 0) {
+          setDuration(el.duration);
+        }
+      }
+      if (playing) {
+        raf = requestAnimationFrame(tick);
+      }
+    };
+    if (playing) {
+      raf = requestAnimationFrame(tick);
+    }
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [playing]);
+
+  const togglePlay = async () => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (playing) {
+      el.pause();
+      setPlaying(false);
+      if (localAudioSync && syncAudioMediaId) {
+        void api.controlLocalAudioDeck(projectId, { action: "pause" }).catch(() => undefined);
+      }
+    } else {
+      if (el.ended || (duration > 0 && el.currentTime >= duration - 0.08)) {
+        el.currentTime = 0;
+        setCurTime(0);
+      }
+      const posMs = Math.round(el.currentTime * 1000);
+      await el.play().catch(() => undefined);
+      setPlaying(true);
+      if (localAudioSync && !muted && syncAudioMediaId) {
+        void api
+          .controlLocalAudioDeck(projectId, {
+            action: "play",
+            media_id: syncAudioMediaId,
+            position_ms: posMs,
+          })
+          .catch(() => undefined);
+      }
+    }
+  };
+
+  const handleSeek = (nextSec: number, commitDeck = true) => {
+    const clamped = Math.max(0, Math.min(duration || 0, nextSec));
+    const el = videoRef.current;
+    if (el) {
+      el.currentTime = clamped;
+    }
+    setCurTime(clamped);
+    if (commitDeck && localAudioSync && !muted && syncAudioMediaId) {
+      void api
+        .controlLocalAudioDeck(projectId, {
+          action: "seek",
+          media_id: syncAudioMediaId,
+          position_ms: Math.round(clamped * 1000),
+          auto_play: playing,
+        })
+        .catch(() => undefined);
+    }
+  };
+
+  const handleReset = () => {
+    const el = videoRef.current;
+    if (el) {
+      el.pause();
+      el.currentTime = 0;
+    }
+    setPlaying(false);
+    setCurTime(0);
+    if (localAudioSync && syncAudioMediaId) {
+      void api.controlLocalAudioDeck(projectId, { action: "stop" }).catch(() => undefined);
+    }
+  };
+
+  const pct = duration > 0 ? Math.min(100, Math.max(0, (curTime / duration) * 100)) : 0;
+
+  return (
+    <div className="rounded-xl border border-[var(--border-strong)] bg-[#090a0e] p-2.5">
+      <div
+        onClick={() => void togglePlay()}
+        className={`relative flex cursor-pointer justify-center overflow-hidden rounded-lg bg-black ${maxHeightClass}`}
+      >
+        <video
+          ref={videoRef}
+          src={mediaAbsoluteUrl(videoStreamUrl) || undefined}
+          muted={(localAudioSync && Boolean(syncAudioMediaId)) || muted}
+          playsInline
+          preload="metadata"
+          onLoadedMetadata={(e) => {
+            const d = e.currentTarget.duration;
+            if (d && Number.isFinite(d) && d > 0) setDuration(d);
+          }}
+          onEnded={() => {
+            setPlaying(false);
+            setCurTime(duration);
+            if (localAudioSync && syncAudioMediaId) {
+              void api.controlLocalAudioDeck(projectId, { action: "stop" }).catch(() => undefined);
+            }
+          }}
+          className={`w-full object-contain ${maxHeightClass}`}
+        />
+        {!playing && (
+          <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/20">
+            <div className="grid h-12 w-12 place-items-center rounded-full border border-emerald-400/50 bg-black/70 text-emerald-300 shadow-lg backdrop-blur">
+              <Play className="ml-0.5 h-5 w-5" />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 60fps 翡翠绿渐变精准进度条（点击 + 拖拽双支持） */}
+      <div className="mt-2.5 space-y-2">
+        <div className="relative flex items-center">
+          <div className="relative h-2 w-full overflow-hidden rounded-full bg-white/[0.12]">
+            <div
+              className="h-full rounded-full"
+              style={{
+                width: `${pct}%`,
+                background: "linear-gradient(90deg, #10B981 0%, #34D399 100%)",
+              }}
+            />
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={Math.max(0.1, duration)}
+            step={0.05}
+            value={Math.min(curTime, duration)}
+            aria-label="视频播放进度条"
+            onPointerDown={() => {
+              draggingRef.current = true;
+            }}
+            onChange={(e) => {
+              handleSeek(Number(e.target.value), !draggingRef.current);
+            }}
+            onPointerUp={(e) => {
+              draggingRef.current = false;
+              handleSeek(Number((e.target as HTMLInputElement).value), true);
+            }}
+            onKeyUp={(e) => {
+              handleSeek(Number((e.target as HTMLInputElement).value), true);
+            }}
+            className="absolute inset-0 h-4 w-full cursor-pointer opacity-0"
+          />
+          <div
+            className="pointer-events-none absolute h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2 border-white bg-[#10B981] shadow-[0_0_8px_rgba(16,185,129,0.8)]"
+            style={{ left: `${pct}%` }}
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void togglePlay()}
+              className="btn-mercury inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
+            >
+              {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+              {playing ? "暂停" : "播放"}
+            </button>
+            <button
+              type="button"
+              onClick={handleReset}
+              className="rounded-lg border border-[var(--border-strong)] p-1 text-[var(--text-secondary)] hover:text-white"
+              title="归零重播"
+            >
+              <RotateCcw className="h-3 w-3" />
+            </button>
+            <span className="tabular font-mono text-[var(--text-primary)]">
+              {fmtDramaSec(curTime)} / {fmtDramaSec(duration)}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {syncAudioMediaId && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !localAudioSync;
+                  setLocalAudioSync(next);
+                  if (!next) {
+                    void api.controlLocalAudioDeck(projectId, { action: "stop" }).catch(() => undefined);
+                  } else if (playing && !muted) {
+                    const posMs = Math.round((videoRef.current?.currentTime || 0) * 1000);
+                    void api
+                      .controlLocalAudioDeck(projectId, {
+                        action: "play",
+                        media_id: syncAudioMediaId,
+                        position_ms: posMs,
+                      })
+                      .catch(() => undefined);
+                  }
+                }}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] ${
+                  localAudioSync
+                    ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-300"
+                    : "border-[var(--border-subtle)] text-[var(--text-muted)]"
+                }`}
+              >
+                <Volume2 className="h-3 w-3" />
+                本机声卡: {localAudioSync ? "开" : "关"}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                const nextMuted = !muted;
+                setMuted(nextMuted);
+                if (nextMuted && localAudioSync && syncAudioMediaId) {
+                  void api.controlLocalAudioDeck(projectId, { action: "pause" }).catch(() => undefined);
+                } else if (!nextMuted && playing && localAudioSync && syncAudioMediaId) {
+                  const posMs = Math.round((videoRef.current?.currentTime || 0) * 1000);
+                  void api
+                    .controlLocalAudioDeck(projectId, {
+                      action: "play",
+                      media_id: syncAudioMediaId,
+                      position_ms: posMs,
+                    })
+                    .catch(() => undefined);
+                }
+              }}
+              className="rounded-md border border-[var(--border-subtle)] p-1 text-[var(--text-secondary)] hover:text-white"
+              title={muted ? "取消静音" : "静音"}
+            >
+              {muted ? <VolumeX className="h-3 w-3 text-rose-400" /> : <Volume2 className="h-3 w-3 text-emerald-300" />}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 翡翠绿进度条 + 本机物理声卡直出试听条（用于自动角色配音台逐句试听与独立三轨纯净母带试听）
+ */
+function DramaEmeraldAudioPlayer({
+  projectId,
+  mediaId,
+  streamUrl,
+  durationMs,
+}: {
+  projectId: string;
+  mediaId: string;
+  streamUrl: string;
+  durationMs: number;
+}) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [useLocalDeck, setUseLocalDeck] = useState(true);
+  const [playing, setPlaying] = useState(false);
+  const [curSec, setCurSec] = useState(0);
+  const [durSec, setDurSec] = useState(Math.max(0.5, (durationMs || 2000) / 1000));
+  const anchorTimeRef = useRef<{ wallMs: number; posSec: number }>({ wallMs: 0, posSec: 0 });
+
+  useEffect(() => {
+    setPlaying(false);
+    setCurSec(0);
+    setDurSec(Math.max(0.5, (durationMs || 2000) / 1000));
+    return () => {
+      void api.controlLocalAudioDeck(projectId, { action: "stop" }).catch(() => undefined);
+    };
+  }, [projectId, mediaId, durationMs]);
+
+  useEffect(() => {
+    if (!playing) return;
+    let raf = 0;
+    const tick = () => {
+      if (useLocalDeck) {
+        const elapsed = (performance.now() - anchorTimeRef.current.wallMs) / 1000;
+        const est = anchorTimeRef.current.posSec + elapsed;
+        if (est >= durSec) {
+          setCurSec(durSec);
+          setPlaying(false);
+          void api.controlLocalAudioDeck(projectId, { action: "stop" }).catch(() => undefined);
+          return;
+        }
+        setCurSec(est);
+      } else if (audioRef.current) {
+        setCurSec(audioRef.current.currentTime);
+        if (audioRef.current.duration && Number.isFinite(audioRef.current.duration)) {
+          setDurSec(audioRef.current.duration);
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [playing, useLocalDeck, durSec, projectId]);
+
+  const togglePlay = async () => {
+    if (playing) {
+      setPlaying(false);
+      if (useLocalDeck) {
+        void api.controlLocalAudioDeck(projectId, { action: "pause" }).catch(() => undefined);
+      } else {
+        audioRef.current?.pause();
+      }
+    } else {
+      const startSec = curSec >= durSec - 0.1 ? 0 : curSec;
+      setCurSec(startSec);
+      anchorTimeRef.current = { wallMs: performance.now(), posSec: startSec };
+      setPlaying(true);
+      if (useLocalDeck) {
+        const st = await api
+          .controlLocalAudioDeck(projectId, {
+            action: "play",
+            media_id: mediaId,
+            position_ms: Math.round(startSec * 1000),
+          })
+          .catch(() => null);
+        if (st && st.duration_ms > 0) {
+          setDurSec(st.duration_ms / 1000);
+        }
+      } else if (audioRef.current) {
+        audioRef.current.currentTime = startSec;
+        await audioRef.current.play().catch(() => undefined);
+      }
+    }
+  };
+
+  const handleSeek = (nextSec: number) => {
+    const clamped = Math.max(0, Math.min(durSec, nextSec));
+    setCurSec(clamped);
+    anchorTimeRef.current = { wallMs: performance.now(), posSec: clamped };
+    if (useLocalDeck) {
+      void api
+        .controlLocalAudioDeck(projectId, {
+          action: "seek",
+          media_id: mediaId,
+          position_ms: Math.round(clamped * 1000),
+          auto_play: playing,
+        })
+        .catch(() => undefined);
+    } else if (audioRef.current) {
+      audioRef.current.currentTime = clamped;
+    }
+  };
+
+  const pct = durSec > 0 ? Math.min(100, Math.max(0, (curSec / durSec) * 100)) : 0;
+
+  return (
+    <div className="space-y-1.5 rounded-lg border border-emerald-500/25 bg-[#090c0b] px-3 py-2">
+      <audio
+        ref={audioRef}
+        src={mediaAbsoluteUrl(streamUrl) || undefined}
+        preload="metadata"
+        onLoadedMetadata={(e) => {
+          const d = e.currentTarget.duration;
+          if (d && Number.isFinite(d) && d > 0) setDurSec(d);
+        }}
+        onEnded={() => {
+          setPlaying(false);
+          setCurSec(durSec);
+        }}
+        className="hidden"
+      />
+      <div className="flex items-center gap-2.5">
+        <button
+          type="button"
+          onClick={() => void togglePlay()}
+          className="btn-mercury inline-flex shrink-0 items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold"
+        >
+          {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+          {playing ? "暂停" : "试听"}
+        </button>
+
+        <div className="relative flex flex-1 items-center">
+          <div className="relative h-2 w-full overflow-hidden rounded-full bg-white/[0.12]">
+            <div
+              className="h-full rounded-full"
+              style={{
+                width: `${pct}%`,
+                background: "linear-gradient(90deg, #10B981 0%, #34D399 100%)",
+              }}
+            />
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={Math.max(0.1, durSec)}
+            step={0.05}
+            value={Math.min(curSec, durSec)}
+            aria-label="音频进度条"
+            onChange={(e) => handleSeek(Number(e.target.value))}
+            className="absolute inset-0 h-4 w-full cursor-pointer opacity-0"
+          />
+          <div
+            className="pointer-events-none absolute h-3 w-3 -translate-x-1/2 rounded-full border border-white bg-[#10B981]"
+            style={{ left: `${pct}%` }}
+          />
+        </div>
+
+        <span className="tabular shrink-0 font-mono text-[11px] text-[var(--text-primary)]">
+          {fmtDramaSec(curSec)} / {fmtDramaSec(durSec)}
+        </span>
+
+        <button
+          type="button"
+          onClick={() => {
+            const next = !useLocalDeck;
+            setUseLocalDeck(next);
+            setPlaying(false);
+            audioRef.current?.pause();
+            void api.controlLocalAudioDeck(projectId, { action: "stop" }).catch(() => undefined);
+          }}
+          className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] ${
+            useLocalDeck
+              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+              : "border-[var(--border-subtle)] text-[var(--text-muted)]"
+          }`}
+        >
+          {useLocalDeck ? "声卡直出" : "网页音频"}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 interface DramaStudioPanelProps {
   project: ProjectItem;
@@ -436,7 +914,10 @@ export function DramaStudioPanel({
                   <button
                     key={t.id}
                     type="button"
-                    onClick={() => setSubTab(t.id)}
+                    onClick={() => {
+                      void api.controlLocalAudioDeck(project.id, { action: "stop" }).catch(() => undefined);
+                      setSubTab(t.id);
+                    }}
                     className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12.5px] font-medium transition-all ${
                       active ? "pill-mercury font-semibold" : "text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     }`}
@@ -826,11 +1307,12 @@ export function DramaStudioPanel({
 
                       {selTake ? (
                         <div className="space-y-1.5">
-                          <video
-                            src={mediaAbsoluteUrl(selTake.stream_url) || undefined}
-                            controls
-                            playsInline
-                            className="h-[220px] w-full rounded-lg border border-emerald-500/35 bg-black object-contain"
+                          <DramaEmeraldVideoPlayer
+                            projectId={project.id}
+                            videoStreamUrl={selTake.stream_url}
+                            syncAudioMediaId={sh.voice_media_id || null}
+                            durationMs={selTake.duration_ms}
+                            maxHeightClass="max-h-[220px]"
                           />
                           <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
                             <span className="inline-flex items-center gap-1 text-emerald-300">
@@ -927,13 +1409,13 @@ export function DramaStudioPanel({
                         {hasDlg ? `「${sh.dialogue}」` : "（本镜为宏大动作/战争空镜，由场景拟音 SFX 与史诗战鼓驱动）"}
                       </div>
 
-                      {hasDlg && sh.voice_stream_url ? (
+                      {hasDlg && sh.voice_media_id && sh.voice_stream_url ? (
                         <div className="space-y-1.5">
-                          <audio
-                            src={mediaAbsoluteUrl(sh.voice_stream_url) || undefined}
-                            controls
-                            preload="metadata"
-                            className="h-9 w-full"
+                          <DramaEmeraldAudioPlayer
+                            projectId={project.id}
+                            mediaId={sh.voice_media_id}
+                            streamUrl={sh.voice_stream_url}
+                            durationMs={sh.voice_duration_ms || 2500}
                           />
                           <div className="flex flex-wrap items-center justify-between text-[11px] text-[var(--text-muted)]">
                             <span className="text-emerald-300">
@@ -999,13 +1481,14 @@ export function DramaStudioPanel({
                   {state.episode_renders.map((ep) => (
                     <div
                       key={ep.render_id}
-                      className="grid grid-cols-1 gap-5 rounded-2xl border border-emerald-500/35 bg-[#0c0d11] p-5 lg:grid-cols-[310px_1fr]"
+                      className="grid grid-cols-1 gap-5 rounded-2xl border border-emerald-500/35 bg-[#0c0d11] p-5 lg:grid-cols-[330px_1fr]"
                     >
-                      <video
-                        src={mediaAbsoluteUrl(ep.stream_url) || undefined}
-                        controls
-                        playsInline
-                        className="max-h-[480px] w-full rounded-xl border border-[var(--border-strong)] bg-black object-contain"
+                      <DramaEmeraldVideoPlayer
+                        projectId={project.id}
+                        videoStreamUrl={ep.stream_url}
+                        syncAudioMediaId={ep.master_audio_media_id || null}
+                        durationMs={ep.duration_ms}
+                        maxHeightClass="max-h-[460px]"
                       />
                       <div className="flex flex-col justify-between space-y-4">
                         <div>
@@ -1052,19 +1535,19 @@ export function DramaStudioPanel({
                           <div className="mt-3 text-[12px] text-[var(--text-muted)]">
                             分辨率：{ep.width}×{ep.height} @ {ep.fps}fps · 体积：{formatBytes(ep.size_bytes)} · 拼接镜头：{ep.shots_assembled} 镜 · 音画同步误差：{ep.sync_delta_ms}ms
                           </div>
-                          {ep.master_audio_stream_url && (
+                          {ep.master_audio_media_id && ep.master_audio_stream_url && (
                             <div className="mt-3 rounded-xl border border-emerald-500/25 bg-[#0e1211] p-3">
-                              <div className="mb-1.5 flex items-center justify-between text-[11.5px]">
+                              <div className="mb-2 flex items-center justify-between text-[11.5px]">
                                 <span className="font-medium text-emerald-300">
                                   独立三轨纯净配音母带试听（无串音 · 多角色对白 + 场景 SFX + 侧链战鼓 BGM）
                                 </span>
                                 <span className="font-mono text-[10.5px] text-[var(--text-muted)]">48kHz WAV</span>
                               </div>
-                              <audio
-                                src={mediaAbsoluteUrl(ep.master_audio_stream_url) || undefined}
-                                controls
-                                preload="metadata"
-                                className="h-9 w-full"
+                              <DramaEmeraldAudioPlayer
+                                projectId={project.id}
+                                mediaId={ep.master_audio_media_id}
+                                streamUrl={ep.master_audio_stream_url}
+                                durationMs={ep.duration_ms}
                               />
                             </div>
                           )}
